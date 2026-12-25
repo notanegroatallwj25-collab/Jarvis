@@ -26,7 +26,7 @@ def microphone(action="status"):
       "files, a key that turns the microphone on/off, and 'wake word only in my voice'.",
       {"mute_when_locked": B("microphone off while the PC is locked"), "log_speech": B("write what he says into logs"),
        "mic_hotkey": S("key that toggles the microphone (pause, f9, scrolllock...; 'none' = no key)"),
-       "personal_wake_word": B("wake word only in his own voice (needs training first)")})
+       "personal_wake_word": B("true = ignore other people's Hey Jarvis, only his own voice (needs training first); false = everybody")})
 def privacy_settings(mute_when_locked=None, log_speech=None, mic_hotkey=None, personal_wake_word=None):
     vals = {}
     if mute_when_locked is not None:
@@ -52,7 +52,7 @@ def privacy_settings(mute_when_locked=None, log_speech=None, mic_hotkey=None, pe
         return (f"Microphone {'ON' if privacy.mic_on() else 'OFF'}; off while locked: "
                 f"{config.get('privacy.mute_when_locked', False)}; words in logs: {config.get('privacy.log_speech', True)}; "
                 f"mic key: {config.get('audio.mic_hotkey') or 'none'}; personal wake word: "
-                f"{'on' if st['on'] else 'trained, off' if st['trained'] else 'not trained'}.")
+                f"{'only his voice' if st['on'] else 'trained and in use, other people are heard too' if st['trained'] else 'not trained'}.")
     config.save_values(vals)
     if "audio.personal_wake_word" in vals:
         from core import wakeword

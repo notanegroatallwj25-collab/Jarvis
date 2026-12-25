@@ -2,8 +2,8 @@
 
 He records about 8 "Hey Jarvis" and 5 normal sentences (not the wake word). Every recording is checked (loud enough,
 not clipped, and for "Hey Jarvis" the normal detector must hear it). A small model is trained on this PC and TESTED
-on the recordings before it is switched on; if it does not pass, nothing changes. Then the wake word only counts when
-it sounds like him: TV, videos and other people saying "Hey Jarvis" no longer wake him (audio.personal_wake_word).
+on the recordings before it is switched on; if it does not pass, nothing changes. Then that voice is
+heard more easily. With audio.personal_wake_word (my voice only) TV, videos and other people no longer wake him.
 
 Everything stays in data\\wakeword (his voice: never uploaded, not in backups, "Delete my voice recordings" removes
 it). The model file is loaded only from there and only if Jarvis made it (its SHA-256 is kept next to it)."""
@@ -37,7 +37,7 @@ def _wav_read(path):
 def record(seconds=2.5, device=None):
     """Records from the microphone (16 kHz mono). Returns int16 samples."""
     import numpy as np, sounddevice as sd
-    dev = device if device is not None else (config.get("audio.input_device", None) or None)
+    dev = device if device is not None else (config.get("audio.mic_device", None))      # the same microphone he listens with
     a = sd.rec(int(seconds * RATE), samplerate=RATE, channels=1, dtype="int16", device=dev)
     sd.wait()
     return a[:, 0].copy()
@@ -67,7 +67,8 @@ def quality(samples, wake=True):
         wakeword.reset()
         if s < 0.05:
             return False, ("the detector heard nothing like 'Hey Jarvis' there: say it clearly, as you normally "
-                           "would, right after the beep"), samples
+                           "would, right after the beep. If this keeps happening, your accent is too different for the detector: close "
+                           "this and set Microphone to 'always' in Settings, then he finds his name in your words instead"), samples
     return True, "ok", trimmed
 
 

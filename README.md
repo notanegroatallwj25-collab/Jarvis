@@ -12,6 +12,22 @@ You need Windows 10 or 11 (64-bit, Intel or AMD), 8 GB of memory, about 6 GB of 
 
 Everything goes into the Jarvis folder. To remove Jarvis, delete the folder and the two shortcuts.
 
+## Update
+
+1. Quit Jarvis: right click the icon next to the clock, **Quit Jarvis**. Closing the window is not enough.
+2. Download the new `Jarvis.zip` and unpack it over the old one, so that the files land in the same Jarvis folder. The zip holds a folder called `Jarvis`: if yours is `C:\Jarvis`, unpack to `C:\`. Say yes to **Replace the files**.
+3. Start Jarvis as always. If he does not start, run **Install Jarvis.bat** once.
+
+Do not delete the old folder first. Your settings, keys, voice training and data are in it, and the zip does not contain or replace them.
+
+## He does not hear "Hey Jarvis"
+
+1. **Is it the right microphone?** Jarvis uses the default microphone of Windows: Settings, System, Sound, Input. Speak and watch the level move. Restart Jarvis after you change it.
+2. **Is it allowed?** Windows Settings, Privacy & security, Microphone: turn on access for desktop apps. In Jarvis, the microphone must not be switched off.
+3. **Teach him your voice:** Settings, **Train my wake word** (about 2 minutes). At the end he asks you to say it once more and shows if he heard you.
+4. **Does he hear one person but not another?** In Settings, switch off **Only my voice: ignore other people**.
+5. **Still nothing, or a strong accent?** In Settings, set **Microphone** to `always`: he then looks for his name in your words. Or choose `push_to_talk` and hold the key while you speak.
+
 ## Keys
 
 Jarvis thinks with AI services, using **your** key. Add one in the setup window or later in **Settings**; every key is tested before it is saved.

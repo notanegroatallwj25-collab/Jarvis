@@ -42,7 +42,7 @@ audio:
   wake_sound: true                # a short beep when he hears "Hey Jarvis"
   push_to_talk_key: f9   # F1-F24, mouse4, mouse5 (side buttons), capslock, scrolllock, pause, rightctrl...
   mic_hotkey: ""   # a key that turns the microphone on/off from anywhere (pause, f9...; empty = none)
-  personal_wake_word: false       # true = "Hey Jarvis" only in YOUR voice (Settings -> Train my wake word)
+  personal_wake_word: false       # true = "Hey Jarvis" ONLY in the trained voice, everybody else is ignored (training alone just helps)
   sapi_rate: 1
 
 conversation:

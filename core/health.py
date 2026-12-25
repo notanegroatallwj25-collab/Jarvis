@@ -68,7 +68,7 @@ def _c_brain():
 
 def _c_microphone():
     import sounddevice as sd
-    dev = config.get("audio.input_device", None)
+    dev = config.get("audio.mic_device", None)
     info = sd.query_devices(dev if dev not in (None, "") else None, "input")
     return "ok", f"microphone: {info['name'][:40]}"
 

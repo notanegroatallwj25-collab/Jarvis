@@ -581,7 +581,7 @@ class App(ctk.CTk):
             return f"Not trained ({p} + {n} recordings)" if p or n else "Not trained"
         r = st["report"]
         return (f"Trained {r.get('made', '')}: heard {r.get('heard', 0):.0%} of your 'Hey Jarvis' in its test · "
-                f"{'ON' if st['on'] else 'off (switch it on above)'}")
+                f"{'ONLY your voice' if st['on'] else 'in use, other people are heard too'}")
 
     def _delete_voice(self):
         from tkinter import messagebox

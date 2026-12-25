@@ -25,7 +25,7 @@ SECTIONS = [
         ("conversation.barge_in", "Interrupt him by", ["voice", "words"]),
         ("conversation.window_seconds", "Conversation window (seconds)", None),
         ("audio.wake_sound", "Beep on 'Hey Jarvis'", "bool"),
-        ("audio.personal_wake_word", "Wake word: my voice only (train it at the bottom)", "bool"),
+        ("audio.personal_wake_word", "Only my voice: ignore other people (train your voice first)", "bool"),
         ("audio.end_silence", "Silence that ends a sentence (seconds)", None),
         ("audio.hint_words", "Names he should recognize", None),
         ("audio.whisper_device", "Speech recognition on (after restart)", ["auto", "cuda", "cpu"])]),

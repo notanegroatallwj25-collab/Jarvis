@@ -875,18 +875,43 @@ class WakeTrainer:
             if isinstance(r, Exception):
                 self.result.configure(text=str(r), text_color=WARN); return
             from core import config, voice, wakeword
-            config.save_values({"audio.personal_wake_word": True})
-            wakeword.unload()
-            note = "" if voice.listen_mode() == "wake_word" else (" It is used when Settings -> Microphone is "
-                                                                   "'wake_word'.")
+            wakeword.unload()                            # the listening thread takes the new voice at once
+            only = " Other people's 'Hey Jarvis' is ignored (you can change that in Settings)." if config.get("audio.personal_wake_word", False) else ""
             self.result.configure(text=f"Done. In its test it heard {r['heard']:.0%} of your 'Hey Jarvis' and wrongly "
-                                       f"accepted {r['false']:.0%} of the other sentences. It is ON now.{note}",
+                                       f"accepted {r['false']:.0%} of the other sentences.{only}",
                                   text_color=GOOD)
+            self.try_it()
             try:
                 self.app.voice_note.configure(text=self.app._voice_status())
             except Exception:
                 pass
         _bg(self.app, lambda: self.vp.train(), done)
+
+    def try_it(self):
+        """The real proof: he says it once more, and the part that really listens must hear it."""
+        from core import voice, wakeword
+        mode = voice.listen_mode()
+        why = ("Your microphone is off: switch it on with the button at the top." if voice.muted or not voice.microphone_open else
+               "To use it, set Microphone to 'wake_word' in Settings." if mode != "wake_word" else "")
+        self.step_lbl.configure(text="Last step")
+        self.how_lbl.configure(text=why or "I am listening for 20 seconds")
+        self.say_lbl.configure(text="Trained" if why else "Now say: Hey Jarvis")
+        if why:
+            return
+        since = time.time()
+
+        def look():
+            if not self.win.winfo_exists():
+                return
+            if wakeword.heard_between(since, time.time() + 1):
+                self.say_lbl.configure(text="✓ I heard you")
+                self.how_lbl.configure(text="It works. You can close this window.")
+            elif time.time() - since > 20:
+                self.say_lbl.configure(text="I did not hear it")
+                self.how_lbl.configure(text="Set Microphone to 'always' in Settings: then he finds his name in your words, with any accent.")
+            else:
+                self.win.after(250, look)
+        look()
 
     def close(self):
         if not self.busy:

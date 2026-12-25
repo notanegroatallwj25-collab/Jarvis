@@ -482,15 +482,17 @@ def _recognize_loop():
     while True:
         pcm, t0, t1 = _utter_q.get()
         during = _speaking.is_set() or (time.time() - _speech_ended_at) < 0.4 or t0 < _speech_ended_at
-        mode, wake_score = listen_mode(), 0.0
+        mode, wake_score, nearly = listen_mode(), 0.0, 0.0
         ptt = mode == "push_to_talk" and any(a - 0.4 <= t0 <= (b or time.time()) + 0.1 for a, b in list(_ptt_spans))
         if mode == "wake_word" and _wake is not None:
             from core import wakeword
-            wait_end = time.time() + 1.5                   # let the detector finish this sentence's sound
+            wait_end = time.time() + 4                     # let the detector finish this sentence's sound
             while wakeword.processed_until < t1 - 0.12 and time.time() < wait_end:
                 time.sleep(0.02)
             wake_score = wakeword.heard_between(t0 - 1.2, t1 + 0.2)
-            if not wake_score and not (during and not name_only()) and not _open_ears() and not t0 < follow_until:
+            nearly = 0.0 if wake_score else wakeword.nearly_between(t0 - 1.2, t1 + 0.2)
+            must_name = nearly and not (during and not name_only()) and not _open_ears() and not t0 < follow_until
+            if not wake_score and not nearly and not (during and not name_only()) and not _open_ears() and not t0 < follow_until:
                 skipped_no_wake += 1
                 continue                                   # no "Hey Jarvis": never transcribed (no GPU, no CPU)
         start = time.time()
@@ -506,6 +508,13 @@ def _recognize_loop():
             print(f"   [heard in {took:.2f}s, {lang}, conf {last_confidence:.2f}{', while speaking' if during else ''}] {__import__('core.privacy', fromlist=['x']).spoken(text)}"
                   + (f"   (or: {last_alt})" if last_alt and __import__('core.privacy', fromlist=['x']).log_speech() else ""))
         named = False
+        if nearly and must_name:                           # it only sounded a little like "Hey Jarvis": his name must be in the words
+            if not strip_wake(text)[1]:
+                skipped_no_wake += 1
+                print(f"   [not for me: score {nearly:.2f} and no 'Jarvis' in the words]")
+                continue
+            print(f"   [wake word heard in the words, score only {nearly:.2f}: train your voice in Settings to be heard faster]")
+            wake_score = nearly
         if name_only():
             cmd, woke = strip_wake(text)
             # (0.8: 'Hey driver, open ...' is his name misheard; a low score alone may be 'Hey Travis')
