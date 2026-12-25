@@ -70,6 +70,14 @@ Ask for **any opening or gambit by name** (about 3,700 are known), or press **Le
 
 On the board: **premove** by moving while Jarvis thinks (several in a row are fine, a right click cancels them). **Right mouse button**: drag for an arrow, click for a circle; Shift, Ctrl and Alt change the colour, a left click clears them.
 
+### Big requests, follow-ups and mistakes
+
+- **Specialists.** For a request with several larger parts ("find the price and battery life of these two phones, then make a Word document that compares them") Jarvis can split the work between a researcher, analyst, file helper, writer, secretary and screen operator. Lookups run at the same time. Each report is compared with what the tools really did, and he tells you which part failed. Specialists ask for permission exactly as Jarvis does.
+- **Follow-ups.** After a stopped, refused or failed request, "yes, delete it" or "try again" means that request. Risky steps still ask first.
+- **"Did you finish?"** He answers from what is really running, and never starts the job a second time or makes up a time.
+- **Learning from mistakes.** When one way failed and another worked, or you correct him, he keeps a short note on your PC and uses it for similar requests. Ask "what did you learn from your mistakes?", or tell him to forget it. Switch: `memory.learn_from_mistakes` in `config.yaml`.
+- **"Don't ask me, try until it works"** lets him try three times as long before he stops. It does not switch off the questions before risky actions.
+
 ### How making things works
 
 Jarvis writes the program with the strongest AI you have a key for, opens it in a hidden browser, plays it or presses its buttons, sends the errors back to be repaired, looks at pictures of it, and opens the result. It takes a few minutes. Everything is saved in `Documents\Jarvis Creations`, with every earlier version. Stronger AI services make better games; with free plans a big wish can come out simpler than you imagined, or fail when the day's limit is used up.

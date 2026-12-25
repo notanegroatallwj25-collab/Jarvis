@@ -68,7 +68,7 @@ def start_job(name, func, kind="task", announce=True):
         job.ended = time.time()
         job.note(f"{job.status}: {job.result[:200]}")
         log_action("JOB", f"#{job.id} {name} {job.status}: {job.result[:200]}")
-        if announce and job.status != "cancelled":
+        if announce and job.status != "cancelled" and not getattr(job, "quiet", False):
             word = "finished" if job.status == "done" else "failed"
             events.notify("jobs", f"Background job {name} {word}. {job.result[:300]}", "Background job")
     threading.Thread(target=run, daemon=True, name=f"job-{job.id}").start()
@@ -229,8 +229,12 @@ def run_request_in_background(request):
                  "\nYou are working in the background; he is doing something else. Finish the task, then give a "
                  "short summary of the result."},
                 {"role": "user", "content": request}]
-        return brain.run_agent(request, msgs, brain.route(request), [], job.cancel, speak=False, checkpoint=False,
-                               background=True)
+        steps = []
+        said = brain.run_agent(request, msgs, brain.route(request), [], job.cancel, speak=False, checkpoint=False, background=True, steps=steps)
+        # it only started another job (a game...): that one tells him when it is really finished, "finished" now would be false
+        did = [s for s in steps if s[0] != "update_plan"]
+        job.quiet = bool(did) and all(s[0] in ("make_project", "change_project") and s[2] for s in did)
+        return said
     return start_job(request[:60], go, "task")
 
 

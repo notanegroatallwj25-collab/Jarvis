@@ -308,14 +308,16 @@ router:
   smart_until: "" # very smart until then ("2027-01-01 23:59"): all but quick commands go to the strongest brains
 
 agent:
-  max_tools: 56                   # tools offered per request, the best fitting ones (0 = all: slower, and weak brains get confused)
+  max_tools: 36                   # tools offered per request, the best fitting ones (0 = all: slower, and weak brains get confused)
   max_steps: 40
-  max_failures: 3                 # after this many failed attempts he stops and asks you
+  max_failures: 3                 # after this many failed attempts he stops and asks you (3 times as many when you say "don't ask me, try until it works")
+  specialists_together: 3         # big requests: how many specialists may work at the same time
   final_check: true               # before saying "done": checks every part of the request and the plan were done
 
 memory:
   save_conversations: true
   context_messages: 12
+  learn_from_mistakes: true       # remember what failed and what worked instead (only on this PC; say "what did you learn from your mistakes")
   auto_learn: true                # save clear statements about yourself ("I like gaming laptops") without asking
   min_score: 0.27                 # how related a memory must be to be used (0-1); higher = stricter
   embed_model: sentence-transformers/paraphrase-multilingual-MiniLM-L12-v2   # offline, English + Arabic, about 220 MB

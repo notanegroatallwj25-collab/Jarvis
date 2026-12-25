@@ -13,7 +13,11 @@ from core.config import ROOT
 
 DB = os.path.join(ROOT, "data", "memory.db")
 MODEL_DIR = os.path.join(ROOT, "models_local", "embed")
-SENSITIVE = re.compile(r"(password|passcode|pin code|cvv|credit card|card number|secret key|api key|\b\d{13,19}\b)", re.I)
+SENSITIVE = re.compile(r"(password|passwd|\bpwd\b|passcode|pass ?phrase|pin code|\bmy pin\b|\bpin (?:is|number)\b|cvv|cvc\b|credit card|card number|secret key|api key|private key|recovery (?:code|phrase|key)|seed phrase|"
+                       r"(?:verification|security|login|log-in|one[- ]time|otp|2fa|whatsapp|sms) code|\botp\b|"
+                       r"كلمة (?:ال)?(?:سر|مرور)|كلمه (?:ال)?(?:سر|مرور)|باسوو?رد|باسورد|الرقم السري|رقم سري|رمز (?:ال)?(?:تحقق|التحقق|دخول|الدخول)|رقم (?:ال)?بطاق[ةه]|"
+                       r"(?<![\d+])\d(?:[ -]?\d){12,18}(?![\d])|"                                      # a card number, also '4111 1111 1111 1111'
+                       r"\b(?:sk|pk|rk)-[A-Za-z0-9_-]{16,}|\bAIza[\w-]{20,}|\bgh[pousr]_\w{20,}|\bgsk_\w{20,}|\bnvapi-[\w-]{20,}|\bxox[abp]-[\w-]{10,}|(?-i:\b[A-Z]{2}\d{2}(?: ?[A-Z0-9]{4}){3,7}\b))", re.I)      # keys, IBAN
 STOP = {"the", "a", "an", "is", "are", "my", "what", "do", "does", "you", "i", "to", "of", "and", "me", "it", "in",
         "on", "for", "about", "which", "who", "how", "kind", "know", "tell", "remember", "jarvis", "your", "am"}
 

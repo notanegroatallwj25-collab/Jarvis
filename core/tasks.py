@@ -64,6 +64,17 @@ def save(messages=None, step=None):
         _write(CURRENT, current)
 
 
+def doing(tool, args=""):
+    """The action that starts now (None: it ended). Only kept while it runs."""
+    if not current:
+        return
+    if tool is None:
+        current.pop("doing", None)
+        return
+    current["doing"] = {"tool": tool, "args": str(args)[:400]}
+    save()
+
+
 def set_plan(steps):
     """steps: list of {"step": text, "status": "todo|doing|done|failed"}"""
     if not current:
@@ -80,7 +91,9 @@ def finish(status, reply=""):
     with _lock:
         current["status"], current["reply"] = status, reply
         current["ended"] = datetime.datetime.now().isoformat(timespec="seconds")
-        _write(os.path.join(HISTORY, current["id"] + ".json"), current)
+        from core import memory
+        if not memory.looks_sensitive(current["request"]):       # a password he said is not kept in a file
+            _write(os.path.join(HISTORY, current["id"] + ".json"), current)
         try:
             os.remove(CURRENT)
         except FileNotFoundError:
@@ -116,7 +129,9 @@ _POWER = re.compile(r"(?i)\b(shut ?down|turn off|power off|restart|reboot|log ?o
 def _drop(t):
     t["status"] = "abandoned"
     try:
-        _write(os.path.join(HISTORY, t["id"] + ".json"), t)
+        from core import memory
+        if not memory.looks_sensitive(t.get("request", "")):
+            _write(os.path.join(HISTORY, t["id"] + ".json"), t)
         os.remove(CURRENT)
     except OSError:
         pass

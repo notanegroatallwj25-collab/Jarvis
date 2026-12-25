@@ -19,7 +19,7 @@ KINDS = ("game", "website", "app", "script")      # and "unity": a game made wit
 FILE = {"script": "main.py", "unity": "Assets/Game.cs"}
 THREE = os.path.join(ROOT, "ui", "assets", "lib", "three.min.js")
 _one = threading.Lock()                  # one thing at a time: the free brains have small limits
-current = {}                             # {"what", "since"} while something is being made
+current = {}                             # {"what", "since", "tech"} while something is being made
 
 RULES = """You are an expert front-end and game developer. You write ONE complete, self-contained index.html that works offline by double-clicking it.
 - All CSS and JavaScript inside the file. No CDN, no external fonts, pictures or sounds. Draw with canvas, SVG, CSS or emoji; make sounds with WebAudio.
@@ -569,13 +569,13 @@ def change(p, wish, job, show=True):
     return p
 
 
-def start(what, work, done):
-    """Run make / change in the background and tell him when it is finished. done(project) -> sentence."""
+def start(what, work, done, tech=""):
+    """Run make / change in the background and tell him when it is finished. done(project) -> sentence. tech: how it is made (he asks for it)."""
     def run(job):
         with _one:
             if job.cancel.is_set():
                 return "stopped"
-            current.update(what=what, since=time.time())
+            current.update(what=what, since=time.time(), tech=tech)
             try:
                 p = work(job)
                 said = done(p) + p.get("left", "")

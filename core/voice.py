@@ -225,6 +225,9 @@ def is_stop(text):
 _WAKE_AGAIN = re.compile(r"(?i)^(hey|hi|ok|okay|yo|يا|هي|ها)?[\s,.!]*([^\s,.!?،؟]+)")
 
 
+_CALLING = {"hey", "hi", "hello", "ok", "okay", "yo", "hay", "he", "oh", "and", "so", "the", "a", "um", "uh", "you", "يا", "هي", "ها", "هاي", "هيا", ""}
+
+
 def strip_wake(text):
     """'Jarvis, open YouTube' -> ('open YouTube', True)."""
     words = text.split()
@@ -235,6 +238,9 @@ def strip_wake(text):
             m = _WAKE_AGAIN.match(rest)              # 'Hey Jarvis, hey Jarvis': he called twice (25 Dec: the second one was taken for the request)
             if m and normalize(m.group(2)) in WAKE and (m.group(1) or not rest[m.end():].strip(",.!?،؟ ")):
                 return strip_wake(rest)
+            before = [x for x in words[:i] if normalize(x) not in _CALLING]
+            if not rest and before:                  # 'why, Jarvis?', 'thanks Jarvis': the words are in front of his name (25 Dec: he only said "Yes sir?")
+                return " ".join(words[:i]).rstrip(",،. "), True
             return rest, True
     return text, False
 

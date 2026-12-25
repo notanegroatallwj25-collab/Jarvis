@@ -117,7 +117,7 @@ _CLAIM = re.compile(r"(?i)\b(done|opened|played|playing|sent|created|saved|set|a
                     r"أرسلت|ارسلت|حفظت|أضفت|اضفت")
 # "I marked Dhuhr as prayed" / "لقد سجلت صلاة العصر" with no tool run = nothing happened (seen in real use)
 _DID = re.compile(r"(?i)\b(i(?:'ve| have)? (?:just )?(?:marked|logged|recorded|ticked|added|saved|set|scheduled|opened|"
-                  r"started|played|sent|created|deleted|moved|turned|booked|noted|written|wrote|put)|"
+                  r"started|played|sent|created|deleted|moved|turned|booked|noted|written|wrote|put|looked (?:it |them |this |that )?up|searched|researched|compared|prepared|drafted|generated|downloaded|built)|"
                   r"(?:has|have) been (?:marked|logged|recorded|ticked|added|saved|set|scheduled|sent|created|deleted)|"
                   r"is (?:now )?(?:marked|logged|saved|set|playing|open)\b)|"
                   r"(?:لقد |قد )?(?:سجلت|حفظت|أضفت|اضفت|فتحت|شغلت|أرسلت|ارسلت|ضبطت|حذفت|نقلت|علّمت|علمت)")
@@ -134,6 +134,9 @@ META = {"update_plan", "use_smarter_brain", "ask_user", "ask_permission", "recal
 _PROMISE = re.compile(r"(?i)\b(i will|i'll|let me|let's|i am going to|i'm going to)\s+(now\s+)?(go ahead and\s+)?"
                       r"(save|set|create|open|add|schedule|make|start|send|remember|keep|speak|talk|turn|play|"
                       r"search|look|check|get|book|remind|change|switch)\b|\bfrom now on\b|سأقوم|سوف أ(?=فتح|رسل|ضيف|حفظ|ذكر|شغل|بحث|ضبط|سجل|عمل|بدأ|حذف|نقل|ضغط|كتب|غير|شوف)|راح أ(?=فتح|رسل|ضيف|حفظ|ذكر|شغل|بحث|ضبط|سجل|عمل|بدأ|حذف|نقل|ضغط|كتب|غير|شوف)|رح أ(?=فتح|رسل|ضيف|حفظ|ذكر|شغل|بحث|ضبط|سجل|عمل|بدأ|حذف|نقل|ضغط|كتب|غير|شوف)|من الآن")
+# "I'm keeping an eye on the board", "I'm still building it": only true when something really runs
+_ONGOING = re.compile(r"(?i)\bi(?:'m| am) (?:still |now |already |currently |just )*(?:keeping (?:an eye|track|watch)|watching (?:the|your|for|this|it)|monitoring|scanning|building|making (?:the|your|it|a)|creating|generating|"
+                      r"working on (?:it|the|your|that)|writing the code|putting the finishing)\b|\bi'?ve already (?:scanned|checked|looked at)\b|(?:عم|قاعد) (?:راقب|براقب|ببني|بعمل|بشتغل)")
 _TIME = re.compile(r"\b([01]?\d|2[0-3]):([0-5]\d)\b|"
                    # '5.30' is a time only with am/pm or after 'at' (else it is money or a decimal: 0.05 dollars)
                    r"(?:(?<=\bat )|(?<=\bat\s\s))([01]?\d|2[0-3])\.([0-5]\d)\b|\b([01]?\d|2[0-3])\.([0-5]\d)(?=\s?[ap]\.?m\b)", re.I)
@@ -162,20 +165,24 @@ ABOUT_BEFORE = re.compile(r"(?i)\b(?:why|how come)\b.{0,80}\b(?:did(?:n'?t)? (?:
                           r"\b(?:you|u) (?:" + _DONE + r"|did|said|sent)\b.{0,60}\bwhy\b|(?:ليش|لماذا|ليه)\s.{0,40}(?:فتحت|شغلت|حكيت|عملت|سكرت|حذفت|وقفت|كبست)")
 
 
-def final_check(text, reply, actions, plan=None, results=(), now=None):
+def final_check(text, reply, actions, plan=None, results=(), now=None, busy=True):
     """actions: [(tool name, ok)] done in this task, results: the tool result texts. Returns a note for the brain,
-    or '' when all is fine."""
+    or '' when all is fine. busy: something of his really runs in the background."""
     import datetime as _dt
     actions = [a[:2] for a in actions]
     reply = (reply or "").replace("\u2019", "'")         # some models write a curly apostrophe: it hid the promise "I'll send you ..."
     real = [(n, ok) for n, ok in actions if n not in META]
     quiet0 = " Never mention this check to him: just answer."
-    past = bool(ABOUT_BEFORE.search(text or ""))         # "why did you open the launcher?" wants a reason, not the launcher again (24 Dec)
+    from core import situation                            # (also "what did you use to build it?")
+    past = bool(ABOUT_BEFORE.search(text or "")) or situation.about_own_work(text)         # "why did you open the launcher?" wants a reason, not the launcher again (24 Dec)
     if not real and not past and _DID.search(reply or "") and not _ADMIT.search(reply or "") and not _ASKS.search(reply or ""):
         return ("[Check before you finish: your answer says something was DONE (\"" + _DID.search(reply).group(0) +
                 "\"), but no tool ran in this task, so nothing happened. Do it now with the right tool (mark_prayer, "
                 "habit, log_money, complete_task, set_reminder, open_app...), or, if you only meant advice, say it "
                 "without claiming an action." + quiet0 + "]")
+    if not busy and _ONGOING.search(reply) and not _ASKS.search(reply) and not any(ok for _, ok in real):
+        return ("[Check before you finish: you said \"" + _ONGOING.search(reply).group(0) + "\", but nothing is running and no tool did that. Start it now with the right tool if he "
+                "wants it, or say plainly that it is not running." + quiet0 + "]")
     if not real and _CANT_TOOL.search(reply or ""):
         return ("[Check before you finish: you said you cannot do this or have no tool for it, but you did not try. "
                 "You have tools for almost everything on this PC (screen, mouse, files, apps, browser, web research, "
@@ -186,7 +193,7 @@ def final_check(text, reply, actions, plan=None, results=(), now=None):
                 "\"), but no tool did it, so nothing happened and it will be forgotten. Do it now with the right tool "
                 "(voice_settings for how you talk, save_workflow for something every day, set_reminder, remember...), "
                 "or say plainly that you cannot." + quiet0 + "]")
-    if real and results:
+    if real and results and not any(n in ("look_at_screen", "screen_task") or n.startswith("click") for n, _ in real):      # (a time he SAW is in a picture, not in a text)
         said = _times(reply)
         known = set().union(*[_times(r) for r in results], _times(text, loose=True))
         n = now or _dt.datetime.now()

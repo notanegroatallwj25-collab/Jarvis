@@ -184,6 +184,11 @@ def no_question(tool_name, risk):
     return risk == CONFIRM and config.get("permissions.ask", "all") == "important" and not tool_name.startswith(IMPORTANT)
 
 
+def unanswered():
+    """The last question ran out of time (he did not say no)."""
+    return bool(_last_timeout) and time.time() - _last_timeout[3] < 60
+
+
 def check(tool_name, risk, summary, group=None, details=None, background=False, cancel=None):
     """Return True if the action may run. Asks you when needed.
     details: the exact command / code / email text, shown in full before a DANGEROUS action."""

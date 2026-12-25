@@ -1207,6 +1207,8 @@ class App(ctk.CTk):
         elif kind == "tool":
             self._log(f"{'RESULT' if data.get('ok', True) else 'FAILED'}   {data.get('name')} -> {data.get('result', '')[:220]}",
                       "ok" if data.get("ok", True) else "fail")
+        elif kind == "agent":
+            self._log(f"TEAM     {data.get('name')} {data.get('status')}: {data.get('goal', '')[:120]}", {"done": "ok", "failed": "fail"}.get(data.get("status"), None))
         elif kind == "plan":
             self._show_plan(data.get("plan") or [], data.get("request", ""))
         elif kind == "permission":

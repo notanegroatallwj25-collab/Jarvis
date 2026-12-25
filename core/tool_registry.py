@@ -1,6 +1,6 @@
 """Tools register themselves here. Adding a file in tools\\ adds capabilities.
 Every tool call goes through execute(): permission check -> run -> verify result -> log. Nothing bypasses it."""
-import threading, importlib, importlib.util, json, os, sys, time, traceback
+import threading, importlib, importlib.util, json, os, re, sys, time, traceback
 from core import config, permissions, voice
 from core.config import ROOT
 from core.logger import log_action
@@ -146,19 +146,30 @@ def reset_count():
     calls_this_task = 0
 
 
-FAIL_WORDS = ("error", "failed", "could not", "couldn't", "not found", "no such", "denied", "refused", "cannot", "can't")
+_WORKED = re.compile(r"(?i)^\W*(?:success|done|ok\b|opened|typed|saved|created|started|clicked|pressed|sent|moved|copied|added|set\b|playing|closed|switched|wrote|written|deleted|renamed|downloaded|"
+                     r"reminder saved|remembered|joined|made|changed|scrolled|focused|marked|logged|recorded|turned|paused|resumed)")
+_FAIL = re.compile(r"(?i)\b(?:errors?|failed|could not|couldn't|not found|no such|denied|refused|cannot|can't)\b")
+_UNSURE = re.compile(r"(?i)\b(?:could not|couldn't|cannot|can't) (?:be )?(?:confirm|check|verify|read)\w*|\b(?:0|no|without) (?:errors?|failed)\b")
+_NAMED = re.compile(r"(?<!\w)(['\"“])[^\n]{0,200}?['\"”](?!\w)")
 
 
 def looks_failed(text):
-    low = (text or "").lower()[:60]
-    return any(w in low for w in FAIL_WORDS)
+    """Does this result say that it did not work? Only its first sentence counts, without names in quotes: 'Typed the text. (This box cannot
+    be read back)' and "Playing 'Can't Stop'" worked (24 Dec: he told the user that typing had failed)."""
+    first = re.split(r"(?<=[\w)])[.!] |\n", (text or "").strip()[:300], maxsplit=1)[0]
+    first = re.sub(r"\([^)]*(?:\)|$)|\S*[\\/]\S*", " ", _NAMED.sub(" ", first))             # nor what is in brackets, nor a path
+    first = _UNSURE.sub(" ", first)
+    return bool(_FAIL.search(first if _WORKED.match(first) else first[:80]))
+
+
+running = threading.local()    # inside a tool: .cancel and .background of the task that called it (delegate hands them on)
 
 
 class _Stopped(Exception):
     pass
 
 
-def _run_stoppable(t, args, cancel):
+def _run_stoppable(t, args, cancel, background=False):
     """Run the tool in a helper thread so a STOP is answered at once, even while a tool is stuck waiting
     (a slow web page, a program that hangs). Mouse and keyboard tools also check for STOP between movements."""
     if cancel is None:
@@ -171,6 +182,7 @@ def _run_stoppable(t, args, cancel):
             pythoncom.CoInitialize()           # some Windows features need this in every thread
         except Exception:
             pass
+        running.cancel, running.background = cancel, background
         try:
             box["result"] = t.func(**args)
         except BaseException as e:            # handed back to the caller below
@@ -231,7 +243,7 @@ def execute_ex(name, args, background=False, cancel=None):
     start = time.time()
     try:
         calls_this_task += 1
-        result = _run_stoppable(t, args, cancel)
+        result = _run_stoppable(t, args, cancel, background)
         result = "Done." if result is None else str(result)
         ok = True if t.untrusted else not looks_failed(result)     # outside text may contain the word 'error'
 

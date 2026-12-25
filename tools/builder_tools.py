@@ -48,7 +48,8 @@ def make_project(wish, kind="app", name=""):
         kind = "unity"
     what = _NOUN.get(kind, "it")
     job, waiting = builder.start(what, lambda j: builder.make(wish, kind, j, name),
-                                 lambda p: f"Your {dict(script='program', unity='Unity game').get(p['kind'], p['kind'])} is ready, sir: {p['title']}. I tested it and opened it for you.")
+                                 lambda p: f"Your {dict(script='program', unity='Unity game').get(p['kind'], p['kind'])} is ready, sir: {p['title']}. I tested it and opened it for you.",
+                                 _IS.get(kind, kind))
     return (f"Started job {job.id}: making {what}" + (" (waiting for another one to finish first)" if waiting else "") +
             f". What it will be: {_IS.get(kind, kind)}. It is NOT finished yet; he is told by itself when it is ready. Tell him only that you are on it: no time, no reminder.")
 
@@ -59,7 +60,7 @@ def make_project(wish, kind="app", name=""):
       required=["change"], quick=_made)
 def change_project(change, project=""):
     if builder.current and not project:                  # he talks about the one that is still being made
-        what = "it"
+        what, tech = "it", builder.current.get("tech", "")
         def work(j):
             p = builder.find()
             if not p:
@@ -72,8 +73,8 @@ def change_project(change, project=""):
                             "No project with that name. There are: " + ", ".join(x["title"] for x in builder.projects()[:12]))
         if p["kind"] in ("game", "app") and unity_maker.wanted(change + "\n" + (events.task_text or "")):      # "now the same in Unity": a new project
             return make_project(p.get("request", p["title"]) + "".join("\n" + c["text"] for c in p.get("changes", [])) + f"\nNow with Unity: {change}", "game")
-        what, work = p["title"], lambda j: builder.change(p, change, j)
-    job, waiting = builder.start(what, work, lambda p: f"I changed {p['title']}, sir, and opened it. Say undo the last change if you liked it better before.")
+        what, work, tech = p["title"], lambda j: builder.change(p, change, j), _IS.get(p["kind"], p["kind"])
+    job, waiting = builder.start(what, work, lambda p: f"I changed {p['title']}, sir, and opened it. Say undo the last change if you liked it better before.", tech)
     return (f"Started job {job.id}: changing {what}" + (" (waiting for another one to finish first)" if waiting else "") +
             ". It is NOT finished yet; he is told by itself when it is ready.")
 

@@ -185,10 +185,22 @@ def describe_result(r):
 # ---------------------------------------------------------------- risk check for AI-written code
 DANGEROUS_CALLS = {"subprocess", "os.system", "os.remove", "os.unlink", "os.rmdir", "shutil.rmtree", "shutil.move",
                    "ctypes", "winreg", "smtplib", "socket", "os.startfile", "send2trash", "requests.post",
-                   "requests.put", "requests.delete", "httpx.post", "eval", "exec", "__import__", "pyautogui"}
+                   "requests.put", "requests.delete", "httpx.post", "eval", "exec", "__import__", "pyautogui", "importlib", "nt", "sys.modules", "os.*", "shutil.*", "builtins", "runpy", "pty", "multiprocessing",
+                   "os.popen", "os.spawnl", "os.spawnv", "os.execv", "os.execl", "os.kill", "os.removedirs", "os.truncate", "win32api", "win32process", "_winapi", "_posixsubprocess"}
 CONFIRM_CALLS = {"open", "requests", "httpx", "urllib", "shutil.copy", "os.rename", "os.replace", "os.makedirs",
                  "webbrowser", "pyperclip", "win32clipboard", "pathlib"}
 LEVEL = {"SAFE": 0, "CONFIRM": 1, "DANGEROUS": 2}
+
+
+def _dotted(node, alias):
+    """'os.path.join' for that expression, with its aliases resolved; '' when it is something else."""
+    parts = []
+    while isinstance(node, ast.Attribute):
+        parts.append(node.attr)
+        node = node.value
+    if not isinstance(node, ast.Name):
+        return ""
+    return ".".join([alias.get(node.id, node.id)] + parts[::-1])
 
 
 def min_risk(code):
@@ -198,7 +210,30 @@ def min_risk(code):
         tree = ast.parse(code)
     except SyntaxError as e:
         return "DANGEROUS", [f"syntax error: {e}"]
-    names = set()
+    names, alias = set(), {}
+    for node in ast.walk(tree):                      # 'import os as x', 'from os import system as s', 'y = os'
+        if isinstance(node, ast.Import):
+            alias.update({a.asname: a.name for a in node.names if a.asname})
+        elif isinstance(node, ast.ImportFrom) and node.module:
+            alias.update({a.asname or a.name: f"{node.module}.{a.name}" for a in node.names})
+    for _ in range(3):
+        for node in ast.walk(tree):
+            if isinstance(node, ast.Assign) and isinstance(node.value, (ast.Name, ast.Attribute)):
+                full = _dotted(node.value, alias)
+                if full:
+                    alias.update({t.id: full for t in node.targets if isinstance(t, ast.Name) and t.id != full})
+    for node in ast.walk(tree):
+        if isinstance(node, (ast.Name, ast.Attribute)):
+            full = _dotted(node, alias)              # also when it is only passed on: map(os.remove, files)
+            if full and (isinstance(node, ast.Attribute) or full != node.id or full in ("eval", "exec", "__import__", "open")):
+                names.add(full)
+        elif isinstance(node, ast.Call) and isinstance(node.func, ast.Name) and node.func.id in ("getattr", "vars", "globals", "locals", "compile"):
+            if node.func.id != "getattr":
+                names.add("eval" if node.func.id == "compile" else "open")
+            elif len(node.args) > 1 and not isinstance(node.args[1], ast.Constant):
+                names.add("eval")                    # which function it is cannot be seen
+            elif len(node.args) > 1:
+                names.add(f"{_dotted(node.args[0], alias) or '?'}.{node.args[1].value}")
     for node in ast.walk(tree):
         if isinstance(node, ast.Import):
             names.update(a.name for a in node.names)

@@ -8,7 +8,7 @@ think(text) handles one request from start to finish:
      and saves progress after every step (core\\tasks.py) so a crash can be resumed.
   3. the answer is spoken sentence by sentence while it is still being written (lower delay)."""
 import base64, datetime, io, json, os, re, time
-from core import instant, config, events, llm, memory, permissions, planner, tasks, voice
+from core import instant, config, events, followup, guard, lessons, llm, memory, permissions, planner, situation, tasks, voice
 from core import tool_registry as registry
 from core.logger import log_action
 
@@ -59,6 +59,9 @@ PLAN = (
     "failed action. Combine tools creatively: you can attempt almost any task he could do on this PC with screen "
     "control, the browser, files, the web and code. If no tool fits, say so and offer to write a new tool with "
     "create_tool. ")
+TEAM = (
+    "SPECIALISTS: for a request with two or more separate, larger pieces (research several things, then write a document about them) "
+    "call delegate once with all pieces; then answer from the reports. Everything smaller you do yourself. ")
 VERIFY = (
     "VERIFYING: before saying something is done, confirm it from a tool result or a screenshot (the file exists, the "
     "page title is right, the video is playing). If you could not confirm it, say exactly what you did and what is "
@@ -184,14 +187,42 @@ FEATURE_TEXT = (("life", "MY LIFE (", "FOOTBALL:"), ("football", "FOOTBALL:", "P
                 ("minecraft", "MINECRAFT:", "MOODS:"))
 
 
-def _screen():
-    """The rules for tools, without the parts he switched off."""
+# parts of the rules that only matter for some requests: (first words, words after it, the tools it is about)
+SECTIONS = (("VOICE:", "MONITOR:", {"voice_settings"}), ("MONITOR:", "UPLOADS:", {"watch_add", "watch_list"}),
+            ("UPLOADS:", "MY LIFE (", {"youtube_upload", "prepare_social_post"}), ("MY LIFE (", "FOOTBALL:", {"log_money", "log_workout", "habit", "goal"}),
+            ("FOOTBALL:", "PRAYER:", {"football_live", "football_matches", "club_info", "watch_match"}), ("PRAYER:", "FILES:", {"prayer_times", "next_prayer", "mark_prayer"}),
+            ("FILES:", "MINECRAFT:", {"scan_folder", "organize_folder", "find_files", "delete_duplicates"}),
+            ("MINECRAFT:", "MOODS:", {"minecraft_join", "minecraft_status", "minecraft_do"}), ("MOODS:", "OTHER GAMES:", {"set_mood", "launch_game"}),
+            ("OTHER GAMES:", "Earlier failures in this", {"game_keys", "launch_game", "play_word_game"}))
+
+
+def _part(start, end):
+    i = SCREEN.index(start)
+    return SCREEN[i:SCREEN.index(end, i)]
+
+
+def _screen(names=None):
+    """The rules for tools, without the parts he switched off. names: the tools that fit this request: rules about others are left out
+    (they come as soon as such a tool is used, see _late_rules)."""
     s = SCREEN
     for part, start, end in FEATURE_TEXT:
         if not config.feature(part) and start in s:
             i = s.index(start)
             s = s[:i] + s[s.index(end, i):]
+    if names is not None:
+        for start, end, about in SECTIONS:
+            if not about & names:
+                s = s.replace(_part(start, end), "")
     return s
+
+
+def _late_rules(name, msgs):
+    """The rules of a tool that is used although nobody expected it."""
+    if not msgs or msgs[0].get("role") != "system" or not isinstance(msgs[0].get("content"), str):
+        return
+    for start, end, about in SECTIONS:
+        if name in about and _part(start, end) in _screen() and _part(start, end) not in msgs[0]["content"]:
+            msgs[0]["content"] += "\n" + _part(start, end)
 
 
 def _address(s):
@@ -255,17 +286,6 @@ def _memory_block(text):
     return block
 
 
-def _jobs_block():
-    try:
-        from core import jobs
-        running = [j for j in jobs.list_jobs() if j["status"] == "running"]
-        if running:
-            return "\nBackground jobs running now: " + "; ".join(f"#{j['id']} {j['name']}" for j in running)
-    except Exception:
-        pass
-    return ""
-
-
 LOCAL_RULES = (
     "Speech recognition may mishear names: guess the intended meaning from the known names below. "
     "You CAN use the internet: for news, prices, scores, weather or any fact you are not sure of, ALWAYS call "
@@ -275,7 +295,7 @@ LOCAL_RULES = (
     "Never handle passwords or payments. ")
 
 
-def system_prompt(text, tier, open_mode_strict=False):
+def system_prompt(text, tier, open_mode_strict=False, names=None):
     now = datetime.datetime.now().strftime("%A %d %B %Y, %H:%M")
     if tier == "local":
         s = (f"You are Jarvis, {NAME}'s assistant on his Windows PC, running on the small offline brain (you cannot see "
@@ -293,16 +313,19 @@ def system_prompt(text, tier, open_mode_strict=False):
            f"{NAME} speaks English and Arabic. ")
     if tier == "local":
         who += "You are running on the small offline brain: you cannot see the screen; for screen tasks say it needs online mode. "
-    parts = [who, UNDERSTAND, PLAN, VERIFY, RESEARCH, ABILITIES, REASONING, UNCERTAIN, MAKING, MEMORY, INITIATIVE, HONEST, RULES]
+    parts = [who, UNDERSTAND, PLAN, TEAM, VERIFY, RESEARCH, ABILITIES, REASONING, UNCERTAIN, MAKING, MEMORY, INITIATIVE, HONEST, RULES]
+    if names is not None and not names:                 # only small talk: no rules about tools
+        parts = [who, UNDERSTAND, UNCERTAIN, MEMORY, HONEST, RULES]
+        tier = "local"
     if tier != "local":
-        parts.append(_screen())
+        parts.append(_screen(names))
     parts.append(_address(STYLE + _persona()))
     if open_mode_strict:
         parts.append(IGNORE_RULE)
     s = "".join(parts)
     s += f"\nCurrent date and time: {now} (you know it already: no tool needed to tell the time)."
     s += f"\nNames and words he often says (prefer these when a heard word sounds similar): {_known_names()}."
-    s += _memory_block(text) + _jobs_block() + _chess_block()
+    s += _memory_block(text) + lessons.hint(original_question(text)) + situation.block(original_question(text)) + _chess_block()
     from core import moods
     s += moods.prompt_note()
     try:
@@ -399,10 +422,44 @@ CHESS_RE = re.compile(r"(?i)\b(chess|checkmate|stockfish|pawns?|bishops?|knights
                       r"[a-h][1-8]|[nbrqk]x?[a-h][1-8])\b|شطرنج|بيدق")
 
 
+SMALL_TALK = re.compile(
+    r"(?i)^(?:(?:hi|hello|hey|yo|hiya|ok(?:ay)?|well|good|jarvis|sir|man|bro|buddy|my friend|there|how are you(?: doing)?(?: today)?|how'?s it going|how are things|how do you feel(?: today)?|what'?s up|sup|good (?:morning|evening|afternoon|night)|"
+    r"thanks?(?: you)?(?: so much| a lot| very much)?|you'?re (?:the best|awesome|funny|great|amazing|smart|cool)|i'?m (?:fine|good|back|home|tired|bored|happy|sad)|nice(?: to meet you)?|great|cool|awesome|amazing|perfect|lol|haha+|and you|today|who are you|"
+    r"tell me a joke|مرحبا|اهلا|أهلا|هلا|السلام عليكم|كيفك|كيف حالك|شو اخبارك|شو أخبارك|شكرا|شكراً|صباح الخير|مساء الخير|تصبح على خير|يا|جارفس|احكيلي نكتة|منيح|تمام)[\s,.!?؟،]*)+$")
 CORE_TOOLS = {"ask_user", "ask_permission", "remember", "recall", "research", "search_web", "read_webpage", "open_app", "open_website",
               "play_youtube", "media_control", "set_reminder", "system_status", "update_plan", "find_tools", "use_smarter_brain",
               "look_at_screen", "click_text", "type_text", "press_keys", "run_python", "calculate", "think_deeply", "write_file",
-              "read_file", "find_files", "make_project", "change_project", "start_background_task", "notify_phone"}
+              "read_file", "find_files", "make_project", "change_project", "my_projects", "job_status", "start_background_task", "notify_phone", "delegate"}
+TALK_TOOLS = {"remember", "recall", "recall_conversation", "research", "open_app", "play_youtube", "media_control", "set_reminder", "find_tools"}
+
+
+def small_talk(text):
+    """'Hello Jarvis, how are you?': only talk, nothing to do. Not right after a question of his: then 'okay' or 'great' is an answer."""
+    if len(text or "") > 120 or not SMALL_TALK.match((text or "").strip()):
+        return False
+    return not followup.pending() and not (history and history[-1].get("role") == "assistant" and re.search(r"[?؟]", str(history[-1].get("content"))[-60:]))
+
+
+def _about(text):
+    """What the request is about: his words, what he said before, and for a short 'yes' also Jarvis's own last words."""
+    last = lambda role, n: next((m["content"].split("\n[System record")[0] for m in reversed(history[-n:])
+                                 if m.get("role") == role and isinstance(m.get("content"), str)), "")
+    about = [text, last("user", 4)[:300]]
+    if len(text.split()) <= 6:                           # "yes", "the second one": what it means is in Jarvis's own last words
+        about.append(last("assistant", 2)[-300:])
+    return "\n".join(about)
+
+
+def fitting(text):
+    """Names of the tools that fit this request best (for the rules in the prompt). None: not known yet, take all rules."""
+    if small_talk(text):
+        return set()
+    if not _tool_vecs or not memory.ready():
+        return None
+    names = {t["function"]["name"] for t in pick_tools(_about(text), int(config.get("agent.rules_for_tools", 26)))}
+    names |= {n for m in history[-4:] for n in re.findall(r"(?:request: |; )(\w+) ->", str(m.get("content", "")))}
+    p = followup.pending()
+    return names | ({p["tool"]} if p.get("tool") else set())
 _CHESS_TALK = re.compile(r"(?i)\b(moves?|mistakes?|blunders?|analy\w*|review|board|line|opening|teach|train|practi[cs]e|correct|wrong|plan|position|why|game|play|next|continue|again|trap|explain|level|hint)\b|لعبة|حلل|علمني")
 
 
@@ -478,16 +535,15 @@ def tools_now(text, vision=True):
     """What the brain is offered for this request: the core tools plus the ones that fit. All 190 at once made every answer slower and
     weaker brains pick wrong ones; find_tools brings any other."""
     every = registry.schemas(vision=vision)
-    k = int(config.get("agent.max_tools", 56))
+    k = int(config.get("agent.max_tools", 36))
     if not _tool_vecs or k <= 0 or len(every) <= k:
         return every
-    last = lambda role, n: next((m["content"].split("\n[System record")[0] for m in reversed(history[-n:])
-                                 if m.get("role") == role and isinstance(m.get("content"), str)), "")
-    about = [text, last("user", 4)[:300]]
-    if len(text.split()) <= 6:                           # "yes", "the second one": what it means is in Jarvis's own last words
-        about.append(last("assistant", 2)[-300:])
-    names = {t["function"]["name"] for t in pick_tools("\n".join(about), k)}
+    if small_talk(text):
+        return [t for t in every if t["function"]["name"] in TALK_TOOLS]
+    names = {t["function"]["name"] for t in pick_tools(_about(text), k)}
     names |= {n for m in history[-4:] for n in re.findall(r"(?:request: |; )(\w+) ->", str(m.get("content", "")))} | CORE_TOOLS
+    if followup.pending().get("tool"):
+        names.add(followup.pending()["tool"])
     return [t for t in every if t["function"]["name"] in names]
 
 
@@ -529,7 +585,7 @@ def pick_tools(text, k=16):
     if re.search(r"(?i)\b(space|storage|disk|drive|hard ?drive|ssd|[cd]:|program files|big(gest)? (files|folders)|full|scan|free up|gigabytes?|gb)\b|مساحة|القرص", text):
         always |= {"disk_space", "open_folder", "find_files"}
     if re.search(r"(?i)\b(speak|talk|voice|louder|quieter|volume|slower|faster|push to talk|wake word|personality|"
-                 r"shorter|longer|formal|friendly|quiet hours|out loud|aloud)\b|صوت|أسرع|أبطأ|اسرع|ابطأ", text):
+                 r"shorter|longer|formal|friendly|quiet hours|out loud|aloud|your (?:answers?|replies|sentences))\b|صوت|أسرع|أبطأ|اسرع|ابطأ", text):
         always |= {"voice_settings"}
     if re.search(r"(?i)\b(football|soccer|match|matches|game|games|score|fixture|fixtures|league|barcelona|barca|"
                  r"miami|messi|champions|premier|liga|serie|bundesliga|kick ?off|watch)\b|"
@@ -662,13 +718,37 @@ def fake_tool_text(text):
 MULTI_PART = re.compile(r"(?i)\b(and|then|also|after that|plus)\b|[,،;?؟]|\s(ثم|بعدين|كمان)\s|\sو(?=[\u0600-\u06FF]{2,})")
 
 
-def run_agent(text, msgs, tier, used, cancel, speak=True, start_step=0, checkpoint=True, background=False):
-    """Returns the final reply text (already spoken if speak=True)."""
+# "don't ask me, just try until it works": he may try longer by himself. Approvals for risky actions are asked as always.
+ON_HIS_OWN = re.compile(r"(?i)\b(?:do ?n[o']?t|do not|without|stop) ask(?:ing)?\b(?! (?:him|her|them|for|if|about)\b)|\b(?:keep|just) (?:trying|try|going)\b.{0,30}\b(?:until|till)\b|\b(?:until|till) (?:it|you|u|everything|that) (?:\w+ )?(?:works?|done|finish\w*|succeeds?|find|manage|get it)\b|"
+                        r"\b(?:on your own|by yourself|figure it out)\b|بدون ما تسأل|لا تسألني|ما تسألني|ضلك جرب|لحد ما (?:يزبط|تزبط|تخلص)")
+REFUSAL = re.compile(r"(?i)^\W*(?:i'?m |i am )?(?:really |very |so )?sorry,?\s*(?:sir,?\s*)?(?:but )?i (?:can(?:'t|not|no t)|am unable to|'m unable to) (?:help|assist|do|comply)(?: you)?(?: with)?(?: that| this| your request| that request)?\W*(?:sir)?\W*$")
+
+
+def _busy_with(actions):
+    """Something of his really goes on (so "I'm keeping an eye on it" is true)."""
+    try:
+        from tools import chess_site
+        watching = bool(chess_site._watch.get("on"))
+    except Exception:
+        watching = False
+    return watching or bool(situation.running()) or any(ok and re.match(r"watch_|football_follow|make_project|change_project|start_background|minecraft_|chess_|run_workflow", n) for n, ok in actions)
+
+
+def run_agent(text, msgs, tier, used, cancel, speak=True, start_step=0, checkpoint=True, background=False, before=(), steps=None):
+    """Returns the final reply text (already spoken if speak=True). before: [(tool, ok)] that already ran for this request (after a restart).
+    steps: a list that gets (tool, arguments, ok, result) of everything that ran, for lessons and follow-ups."""
     global last_model
+    alone = bool(ON_HIS_OWN.search(original_question(text)))
     max_steps = int(config.get("agent.max_steps", 40))
-    max_failures = int(config.get("agent.max_failures", 3))
+    max_failures = int(config.get("agent.max_failures", 3)) * (3 if alone else 1)
+    max_screen = int(config.get("agent.max_screen_actions", 12)) * (3 if alone else 1)
     fail_count, seen, done_times = 0, {}, {}
-    actions, checked = [], not config.get("agent.final_check", True)
+    steps = [] if steps is None else steps
+    progress = guard.Progress()
+    objected = set()
+    own_work = situation.about_own_work(original_question(text))
+    actions, checks = list(before), [] if config.get("agent.final_check", True) else ["off", "off"]
+    said_before = [m for m in msgs[1:-1] if isinstance(m.get("content"), str)]
     vision = tier != "local"
     tools = pick_tools(text) if tier == "local" else tools_now(original_question(text), vision)
     acknowledged = False
@@ -688,7 +768,8 @@ def run_agent(text, msgs, tier, used, cancel, speak=True, start_step=0, checkpoi
         events.emit("step", n=step + 1, tier=tier)
         # first answer: the first sentence is spoken while it is written (fast). Anything else is held until we know
         # whether it is the final answer (spoken) or notes before a tool call (kept quiet)
-        stream = voice.SentenceStream(max_live=1 if step == start_step else 0) if speak else None
+        # (a question about his own work is checked first: nothing of it is spoken early)
+        stream = voice.SentenceStream(max_live=1 if step == start_step and not own_work else 0) if speak else None
         try:
             # a plan was just written: now act (24 Dec: five plans in a row before he opened Discord)
             now = [t for t in tools if t["function"]["name"] != "update_plan"] if actions and actions[-1][0] == "update_plan" else tools
@@ -737,36 +818,42 @@ def run_agent(text, msgs, tier, used, cancel, speak=True, start_step=0, checkpoi
             continue
         last_model = model_id
         events.emit("model", model=model_id, tier=tier)
+        if m.get("tool_calls") and not tools:                    # he was told to stop trying: no more actions, whatever the model sends
+            m = {k: v for k, v in m.items() if k != "tool_calls"}
         calls = m.get("tool_calls") or []
         content = m.get("content") or ""
         # tool calls WRITTEN as text, or nothing at all: nothing happened. Ask again (another brain), at most twice
+        refused = not calls and redo < 1 and REFUSAL.match(voice.clean(content)) and not (stream and stream.spoken)      # a weak brain's stock phrase: ask another one, once
         if not calls and redo < 2 and step < max_steps - 2 and not voice.new_speech.is_set() and \
-                (fake_tool_text(content) or not voice.clean(content).strip()):
+                (fake_tool_text(content) or not voice.clean(content).strip() or refused):
             redo += 1
             avoid.add(model_id)
-            why = "wrote tool calls as text" if content.strip() else "gave an empty answer"
+            why = "refused without a reason" if refused else "wrote tool calls as text" if content.strip() else "gave an empty answer"
             print(f"   [{model_id} {why}: asking again]")
             log_action("REDO", f"{model_id} {why}")
             if not content.strip():
                 llm.rest(model_id, 900, "gave an empty answer")
             if stream:
                 stream.finish(flush=False)
-            if content.strip():
+            if content.strip() and not refused:
                 msgs.append({"role": "assistant", "content": voice.clean(content)[:300] or "(nothing)"})
                 msgs.append({"role": "user", "content": "[System note: you WROTE tool calls as text, so nothing "
                              "happened. To act, call the tool for real (a function call). If no action is needed, "
                              "answer in plain spoken words. Never write '[actions: ...]' or tool names with brackets.]"})
             continue
         msgs.append(m)
-        if not calls and not checked and fail_count != -100 and not voice.new_speech.is_set() \
+        if not calls and len(checks) < 2 and fail_count != -100 and not voice.new_speech.is_set() \
                 and step < max_steps - 2 and (actions or not (stream and stream.spoken)
                                               or planner._PROMISE.search(m.get("content") or "")
                                               or planner._DID.search(m.get("content") or "")
+                                              or planner._ONGOING.search(m.get("content") or "")
                                               or planner._CANT_TOOL.search(m.get("content") or "")):
-            checked = True
-            note = planner.final_check(text, m.get("content") or "", actions, (tasks.current or {}).get("plan"),
-                                       [str(x.get("content", "")) for x in msgs if x.get("role") == "tool"])
-            if note:
+            note = planner.final_check(text, m.get("content") or "", actions, None if background else (tasks.current or {}).get("plan"),
+                                       [str(x.get("content", "")) for x in msgs if x.get("role") == "tool"], busy=_busy_with(actions))
+            note = note or situation.false_tech(original_question(text), m.get("content") or "")
+            kind = note[:70]                                     # the same objection is made once; a new one gets one more round
+            checks.append(kind)
+            if note and kind not in checks[:-1]:
                 print(f"   [final check] {note[:160]}")
                 log_action("FINAL_CHECK", note[:300])
                 if stream:
@@ -781,7 +868,12 @@ def run_agent(text, msgs, tier, used, cancel, speak=True, start_step=0, checkpoi
             continue
         if not calls:
             if checkpoint: tasks.save(msgs, step + 1)
-            return spoken_text or (m.get("content") or "")
+            final = spoken_text or (m.get("content") or "")
+            if not voice.clean(final).strip() and steps and not steps[-1][2]:       # never a silent "Done" after failures
+                final = "ما زبطت معي، جربت أكثر من طريقة." if current_lang == "ar" else "That did not work, sir: I tried it in several ways and stopped."
+                if speak:
+                    voice.say(final, wait=False)
+            return final
         quick_ok = (step == start_step and len(calls) == 1 and not spoken_text and not background
                     and config.get("agent.quick_replies", True) and not MULTI_PART.search(text)
                     and not voice.new_speech.is_set())
@@ -811,11 +903,33 @@ def run_agent(text, msgs, tier, used, cancel, speak=True, start_step=0, checkpoi
                     result, ok = ("Error: you already tried exactly this twice and it failed. Do NOT repeat it. "
                                   "Change the approach or explain the problem to him."), False
                 else:
+                    wrong = "" if name in objected or background else guard.objection(name, _args(args), original_question(text), said_before,
+                                                                                    [x.get("content", "") for x in msgs if x.get("role") == "tool"])
+                    if wrong:                                    # once per tool: if he insists after thinking again, it is done
+                        objected.add(name)
+                        print(f"   [guard] {name}: {wrong[:110]}")
+                        log_action("GUARD", f"{name}: {wrong[:160]}")
+                        msgs.append({"role": "tool", "tool_call_id": c.get("id", ""), "name": name, "content": wrong})
+                        events.emit("tool", name=name, result=wrong[:300], ok=False)
+                        used.pop()
+                        continue
+                    risky = registry.TOOLS.get(name) and registry.risk_of(registry.TOOLS[name]) != permissions.SAFE
+                    if checkpoint and risky:
+                        tasks.doing(name, args)                  # a crash in the middle of it: he must check before doing it again
                     result, ok = registry.execute_ex(name, args, background=background, cancel=cancel)
+                    if checkpoint and risky:
+                        tasks.doing(None)
                     if not ok:
                         seen[sig] = seen.get(sig, 0) + 1
+                advice = progress.note(name, result, ok)
+                if advice:
+                    print(f"   [no progress] {name}")
+                    log_action("NO_PROGRESS", name)
+                    result += "\n" + advice
+            _late_rules(name, msgs)
             events.emit("tool", name=name, result=result[:300], ok=ok)
             actions.append((name, ok))
+            steps.append((name, args, ok, result))
             if t_quick and t_quick.quick and t_quick.name == name and ok and not voice.new_speech.is_set():
                 try:
                     a = json.loads(args) if isinstance(args, str) else args
@@ -844,7 +958,7 @@ def run_agent(text, msgs, tier, used, cancel, speak=True, start_step=0, checkpoi
         if cancel.is_set():
             return ""
         screen_actions = sum(1 for n in used if (registry.TOOLS.get(n) and registry.TOOLS[n].group == "screen"))
-        if screen_actions >= int(config.get("agent.max_screen_actions", 12)) and fail_count > -100:
+        if screen_actions >= max_screen and fail_count > -100:
             msgs.append({"role": "user", "content":
                          f"[System note: you have done {screen_actions} mouse/keyboard actions in this task. Stop now. "
                          "Look at the latest screenshot and tell him honestly what is on screen, what worked and what "
@@ -860,6 +974,10 @@ def run_agent(text, msgs, tier, used, cancel, speak=True, start_step=0, checkpoi
         elif fail_count >= 2 and not escalated and llm.tier_models("smart") and tier == "fast":
             tier, escalated = "smart", True
             print("   [two failures -> escalating to the smart brain]")
+        if fail_count == 2 and steps and not steps[-1][2]:       # before the third try: think, do not just try again
+            failed = "; ".join(f"{n}: {str(r)[:140]}" for n, _, ok, r in steps[-4:] if not ok)
+            msgs.append({"role": "user", "content": f"[System note: two steps failed ({failed}). Stop and think: what is the real cause, and which of your assumptions may be wrong? "
+                         "Then take a clearly different way.]"})
         if want_screen and vision and not cancel.is_set():
             time.sleep(0.6)
             for old in msgs:                                     # keep only the newest screenshot
@@ -1071,10 +1189,19 @@ def think(text, lang=None, confidence=None, source="voice", speak=True, strict=F
     elif mix in ("en", "mixed-en") and (not alt or mix == "mixed-en"):
         lang = "en"                                   # mostly Latin letters = English, whatever the recognizer guessed
     current_lang = lang or "en"
-    log_action("REQUEST", text)
+    private = memory.looks_sensitive(text)
+    logged = "[private: looks like a password, code or card number, not written down]" if private else text
+    log_action("REQUEST", logged)
     events.emit("heard", text=text)
     events.emit("state", value="thinking")
     tier = route(text)
+    asked = original_question(text)
+    if not strict and not text.startswith(BETTER) and len(history) >= 2 and history[-1].get("role") == "assistant":
+        lesson = lessons.corrected(str(history[-2].get("content", "")).split("\n[System record")[0], str(history[-1].get("content", "")), asked)
+        if lesson:
+            print("   [learned from your correction]")
+    react = "" if strict else followup.reaction(asked)
+    follow = "" if strict else followup.note(asked) or followup.answers_question(asked, history)
     direct = None if strict else open_type_request(text)
     direct_tool = "open_and_type"
     wants = word_game_request(text) if not direct and not strict else False
@@ -1083,7 +1210,7 @@ def think(text, lang=None, confidence=None, source="voice", speak=True, strict=F
     make = None
     if not direct and not strict and not alt and config.get("agent.instant_commands", True):
         try:
-            direct_tool, direct, make = instant.understand(text) or (direct_tool, None, None)
+            direct_tool, direct, make = (not react and instant.understand(text)) or (direct_tool, None, None)
         except Exception as e:                            # never in the way of the brain
             log_action("INSTANT_ERROR", e)
         is_instant = direct is not None
@@ -1119,18 +1246,23 @@ def think(text, lang=None, confidence=None, source="voice", speak=True, strict=F
                  "done (opening, playing, sending, writing down, reminders). Do not apologize at length.]")
     if not strict:
         note += planner.request_note(original_question(text)) + planner.reference_hint(text, history[-6:])
-        note += _freefall_hint(text)
+        note += _freefall_hint(text) + follow
+        if situation.about_own_work(asked):                      # right next to his question: weak brains overlook it further up
+            note += f" [He asks about your own work. Answer only from this record:{situation.block(asked)}]"
+        if ON_HIS_OWN.search(asked):
+            note += (" [He wants you to work on your own: do not ask him questions, decide sensibly, and when a way fails try others. Stop only when it is really done or nothing "
+                     "is left to try. (Approvals for risky actions still come up by themselves.)]")
         if planner.ABOUT_BEFORE.search(text):
             note += (" [He asks about something that already happened. Answer honestly from this conversation and its records of what was really done; "
                      "if you do not know the reason, say so. Do NOT do it again and start nothing.]")
     if strict:
         note += (" [Heard WITHOUT your name, outside a conversation. If this is not clearly a request or question for "
                  "you, answer with only the word IGNORE.]")
-    msgs = ([{"role": "system", "content": system_prompt(text, tier, strict)}]
+    msgs = ([{"role": "system", "content": system_prompt(text, tier, strict, fitting(asked))}]
             + history[-int(config.get("memory.context_messages", 12)):]
             + [{"role": "user", "content": text + note}])
     tasks.start(text, tier)
-    used = []
+    used, steps = [], []
     status = "done"
     try:
         reply = _do_directly(direct, msgs, used, cancel, speak, direct_tool,
@@ -1138,7 +1270,7 @@ def think(text, lang=None, confidence=None, source="voice", speak=True, strict=F
         if helper:
             reply = _hand_over(helper, msgs, used, cancel, speak)
         if reply is None:
-            reply = run_agent(text, msgs, tier, used, cancel, speak)
+            reply = run_agent(text, msgs, tier, used, cancel, speak, steps=steps)
     except Exception as e:
         print("Brain error:", str(e)[:300])
         log_action("BRAIN_ERROR", e)
@@ -1154,13 +1286,15 @@ def think(text, lang=None, confidence=None, source="voice", speak=True, strict=F
     total = time.time() - t0
     if cancel.is_set():
         print(f"   [task stopped after {total:.1f}s]")
-        log_action("STOPPED", text)
+        log_action("STOPPED", logged)
         tasks.finish("stopped")
         done = [m.get("name", "") for m in msgs if m.get("role") == "tool"]
         history.extend([{"role": "user", "content": text},          # so 'no, I meant...' right after still makes sense
                         {"role": "assistant", "content": "[He stopped me before I finished."
                          + (f" Already done: {', '.join(done)}." if done else " Nothing was done yet.") + "]"}])
         del history[:-24]
+        if not strict:
+            _left_open(asked, react, steps, "stopped")
         events.emit("task_done", stopped=True)
         events.emit("state", value="listening")
         return ""
@@ -1170,7 +1304,7 @@ def think(text, lang=None, confidence=None, source="voice", speak=True, strict=F
                    or (not used and re.search(r"(?i)(not sure (what|i understand)|could you (please )?(clarify|repeat)|"
                                               r"didn't (quite )?catch|what do you mean|لم أفهم)", reply_clean[:160]))):
         print(f"   [ignored: not meant for me] ({total:.1f}s)")
-        log_action("IGNORED", text)
+        log_action("IGNORED", logged)
         tasks.finish("ignored")
         events.emit("task_done", stopped=False, ignored=True)
         events.emit("state", value="listening")
@@ -1182,6 +1316,11 @@ def think(text, lang=None, confidence=None, source="voice", speak=True, strict=F
     print(f"   [total time {total:.1f}s, brain {last_model}, tools: {', '.join(used) or 'none'}]")
     history.extend([{"role": "user", "content": text + _done_note(msgs, used)}, {"role": "assistant", "content": reply_clean}])
     del history[:-24]
+    if not strict:
+        _left_open(asked, react, steps, status)
+        lesson = lessons.learn(asked, steps)
+        if lesson:
+            print(f"   [learned: {lesson[:120]}]")
     try:
         learned = memory.learn_from(text)
         if learned:
@@ -1189,7 +1328,7 @@ def think(text, lang=None, confidence=None, source="voice", speak=True, strict=F
             log_action("MEMORY_AUTO", learned)
         memory.add_message("user", text)
         memory.add_message("assistant", reply_clean)
-        if used:
+        if used and not private:
             memory.add_task(text, reply_clean, ", ".join(used))
     except Exception as e:
         log_action("MEMORY_ERROR", e)
@@ -1197,6 +1336,38 @@ def think(text, lang=None, confidence=None, source="voice", speak=True, strict=F
     events.emit("task_done", stopped=False, seconds=round(total, 1), model=last_model)
     voice.wait_speech()
     return reply_clean
+
+
+def _left_open(asked, react, steps, status):
+    """Remembers what was not finished (stopped, not approved, failed), so his next short words can mean it; forgets it when something was done."""
+    request = followup.pending().get("request", asked) if react == "yes" else asked
+    stopped = [s for s in steps if not s[2] and ("Stopped by the user" in s[3] or "DENIED" in s[3])]
+    if status == "stopped":
+        name, args = (stopped[-1][0], _args(stopped[-1][1])) if stopped else ("", None)
+        followup.remember(request, "stopped", name, args)
+    elif stopped and stopped[-1] is steps[-1]:
+        followup.remember(request, "unanswered" if permissions.unanswered() else "denied", stopped[-1][0], _args(stopped[-1][1]))
+    elif status == "failed" or (steps and not steps[-1][2]):
+        followup.remember(request, "failed")
+    elif steps or react:
+        followup.clear()
+
+
+def _whole(msgs):
+    """After a crash a tool call may have no answer: the AI services refuse such a conversation. Those calls are taken out."""
+    answered = {m.get("tool_call_id") for m in msgs if m.get("role") == "tool"}
+    asked, out = set(), []
+    for m in msgs:
+        if m.get("tool_calls"):
+            calls = [c for c in m["tool_calls"] if c.get("id") in answered]
+            asked |= {c.get("id") for c in calls}
+            m = {k: v for k, v in m.items() if k != "tool_calls"} | ({"tool_calls": calls} if calls else {})
+            if not calls and not (m.get("content") or "").strip():
+                continue
+        elif m.get("role") == "tool" and m.get("tool_call_id") not in asked:
+            continue                                             # its question was cut off (only the last messages are kept)
+        out.append(m)
+    return out
 
 
 def resume_interrupted(speak=True):
@@ -1210,16 +1381,32 @@ def resume_interrupted(speak=True):
     tier = t.get("tier", "smart")
     msgs = t.get("messages") or [{"role": "system", "content": system_prompt(text, tier)}, {"role": "user", "content": text}]
     msgs[0] = {"role": "system", "content": system_prompt(text, tier)}
+    ran = [(m.get("name", ""), not registry.looks_failed(str(m.get("content", ""))), str(m.get("content", ""))) for m in msgs if m.get("role") == "tool"]
+    doing = t.get("doing") or {}
+    cut = (f" At that moment {doing['tool']}({doing.get('args', '')[:200]}) was running: it may or may not have worked, so check its effect before you do it again; never send, "
+           "post, buy or delete a second time without checking.") if doing.get("tool") else ""
+    msgs = _whole(msgs)
     msgs.append({"role": "user", "content": "[System note: Jarvis restarted after an interruption in the middle of this "
-                 "task. Some steps may be half done. First check the current state (screen, files, plan), then "
-                 "continue from where it stopped without repeating finished steps.]"})
+                 "task. " + ("Already done: " + "; ".join(f"{n} -> {r[:100]}" for n, ok, r in ran[-8:] if ok) + "." if any(ok for _, ok, _ in ran) else "Nothing was finished yet.") + cut +
+                 " First check the current state (screen, files, plan), then continue from where it stopped without repeating finished steps.]"})
     tasks.start(text, tier)
     tasks.current["resumed"] = t.get("resumed", 0) + 1
     tasks.current["plan"] = t.get("plan", [])
     used = []
     try:
-        reply = run_agent(text, msgs, tier, used, cancel, speak, start_step=t.get("step", 0))
+        # (at least 10 more steps, also when it was cut off near the limit)
+        reply = run_agent(text, msgs, tier, used, cancel, speak, start_step=min(t.get("step", 0), int(config.get("agent.max_steps", 40)) - 10), before=[(n, ok) for n, ok, _ in ran])
+        if cancel.is_set():
+            tasks.finish("stopped")
+            return ""
         tasks.finish("done", reply)
+        said = voice.clean(reply)
+        history.extend([{"role": "user", "content": text + _done_note(msgs, used)}, {"role": "assistant", "content": said}])
+        del history[:-24]
+        memory.add_message("user", text)
+        memory.add_message("assistant", said)
+        if used:
+            memory.add_task(text, said, ", ".join(used))
     except Exception as e:
         reply = f"I could not resume it: {e}"
         tasks.finish("failed", reply)
