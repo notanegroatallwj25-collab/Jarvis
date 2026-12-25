@@ -103,7 +103,7 @@ def load_tools():
 
 # tools of a part he switched off (features in config.yaml) are not offered to the brain
 FEATURE_OF = {"tools.prayer_tools": "prayer", "tools.football_tools": "football", "tools.life_tools": "life",
-              "tools.chess_tools": "chess", "tools.chess_site": "chess", "tools.minecraft": "minecraft"}
+              "tools.chess_tools": "chess", "tools.chess_lessons": "chess", "tools.chess_site": "chess", "tools.minecraft": "minecraft"}
 
 
 def switched_off(t):

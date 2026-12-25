@@ -462,12 +462,17 @@ def transcribe(pcm):
     return text, lang
 
 
-def _is_echo(text):
-    """True if the microphone just heard Jarvis's own voice."""
+def _is_echo(text, t0=None):
+    """True if the microphone just heard Jarvis's own voice. t0: when the sound began. Only what he was saying at that moment can come back:
+    on 25 Dec an answer was thrown away because it used the words of a question he had finished before."""
     n = normalize(text)
     if not n:
         return True
-    for said in list(_recently_said):
+    said_then = list(_recently_said)
+    if t0 is not None and _said_log:
+        log = [e for e in list(_said_log) if e[2] is None or e[2] >= t0 - 0.6]
+        said_then = [e[0] for e in log] + ([" ".join(e[0] for e in log)] if len(log) > 1 else [])
+    for said in said_then:
         s = normalize(said)
         if n in s or difflib.SequenceMatcher(None, n, s).ratio() > 0.55:
             return True
@@ -535,7 +540,7 @@ def _recognize_loop():
             continue                                   # a bare 'stop' is never a request
         cmd, woke = strip_wake(text)
         if during:
-            if _is_echo(text) and not _real_answer(text, t1):
+            if _is_echo(text, t0) and not _real_answer(text, t1):
                 continue                               # his own voice coming back through the microphone
             if woke or config.get("conversation.barge_in", "voice") == "voice":
                 stop_speaking()                        # you started talking: he goes quiet and listens
@@ -658,6 +663,7 @@ _cut = threading.Event()
 _speech_ended_at = 0.0
 first_sound_at = 0.0                  # when the last sentence actually started playing (for timing tests)
 _recently_said = collections.deque(maxlen=4)
+_said_log = collections.deque(maxlen=12)       # [sentence, when its sound began, when it ended (None = now)]
 _sapi = None
 _tts_engine = "sapi"
 _edge = None
@@ -1049,6 +1055,8 @@ def _tts_loop():
         _now_group[0] = group
         asked = time.time()
         _speaking.set()
+        now_said = [text, asked, None]
+        _said_log.append(now_said)
         events.emit("state", value="speaking")
         try:
             played = False
@@ -1084,7 +1092,7 @@ def _tts_loop():
         except Exception as e:
             print("   [speech error]", str(e)[:120])
         finally:
-            _speech_ended_at = time.time()
+            _speech_ended_at = now_said[2] = time.time()
             _now_group[0] = ""
             done.set()
             if _speech_q.empty():

@@ -320,6 +320,9 @@ def _chess_block():
         from tools import _chess_live, chess_tools as C, chess_site
         board, g = C._load()
         recent = board is not None and (_chess_live.window_open() or time.time() - os.path.getmtime(C.GAME_FILE) < 1800)
+        if recent and g.get("lesson"):
+            from tools import chess_lessons
+            return chess_lessons.brain_note(board, g)
         if recent and not board.is_game_over():
             you = "white" if g["jarvis"] == "black" else "black"
             turn = "his" if (board.turn == chess_white()) == (you == "white") else "your (Jarvis's)"
@@ -327,7 +330,7 @@ def _chess_block():
             out += (f"\nLIVE CHESS: your own game with him is on the live board window. He is {you}, you are "
                     f"{g['jarvis']}, level {C.level_name(g.get('elo'))}. Moves: {moves}. It is {turn} turn. Moves "
                     "he makes with the mouse are ALREADY played (never call chess_move for them; chess_move only "
-                    "when he says a move for this game). Hints: chess_hint. Talk only about these real moves.")
+                    "when he says a move for this game). Hints: chess_hint. 'Why', 'what should I do here', 'explain': chess_explain. Talk only about these real moves.")
         out += C.last_game_note()
         if chess_site._watch.get("on"):
             out += ("\nCHESS.COM: you are watching his chess.com bot game; for it use chess_read_site_board, "
@@ -396,6 +399,27 @@ CORE_TOOLS = {"ask_user", "ask_permission", "remember", "recall", "research", "s
               "play_youtube", "media_control", "set_reminder", "system_status", "update_plan", "find_tools", "use_smarter_brain",
               "look_at_screen", "click_text", "type_text", "press_keys", "run_python", "calculate", "think_deeply", "write_file",
               "read_file", "find_files", "make_project", "change_project", "start_background_task", "notify_phone"}
+_CHESS_TALK = re.compile(r"(?i)\b(moves?|mistakes?|blunders?|analy\w*|review|board|line|opening|teach|train|practi[cs]e|correct|wrong|plan|position|why|game|play|next|continue|again|trap|explain|level|hint)\b|لعبة|حلل|علمني")
+
+
+def about_chess(text):
+    """He names chess, a piece, a square or an opening; or a chess game was just played and he talks about 'my moves', 'the game' (25 Dec:
+    'analyze my moves' right after a game found no chess tool). 2 = surely chess, 1 = maybe (a game is on and the words fit), 0 = no."""
+    if CHESS_RE.search(text):
+        return 2
+    if not config.feature("chess"):
+        return 0
+    try:
+        from tools import _chess_live, _openings, chess_tools
+        if _openings.mentions(text):
+            return 2
+        if re.search(r"(?i)\b(football|soccer|minecraft|valorant|unity|youtube|video|website|video ?game|word game|music|songs?|spotify)\b", text) or not _CHESS_TALK.search(text):
+            return 0
+        return int(_chess_live.window_open() or time.time() - os.path.getmtime(chess_tools.GAME_FILE) < 300)
+    except Exception:
+        return 0
+
+
 _tool_vecs = {}                  # tool text -> vector (made once, in the background)
 
 
@@ -497,7 +521,9 @@ def pick_tools(text, k=16):
                    "set_morning_briefing"}
     if re.search(r"(?i)\b(organi[sz]e|clean ?up|tidy|sort|duplicates?|messy|folder|downloads|desktop|undo|find|"
                  r"where is|look for|file|files|pdf|photos?|videos?)\b|رتب|ملفات|مجلد|نظف", text):
-        always |= {"scan_folder", "organize_folder", "undo_organize", "organize_history", "find_files"}
+        always |= {"open_folder", "scan_folder", "organize_folder", "undo_organize", "organize_history", "find_files"}
+    if re.search(r"(?i)\b(space|storage|disk|drive|hard ?drive|ssd|[cd]:|program files|big(gest)? (files|folders)|full|scan|free up|gigabytes?|gb)\b|مساحة|القرص", text):
+        always |= {"disk_space", "open_folder", "find_files"}
     if re.search(r"(?i)\b(speak|talk|voice|louder|quieter|volume|slower|faster|push to talk|wake word|personality|"
                  r"shorter|longer|formal|friendly|quiet hours|out loud|aloud)\b|صوت|أسرع|أبطأ|اسرع|ابطأ", text):
         always |= {"voice_settings"}
@@ -542,7 +568,10 @@ def pick_tools(text, k=16):
     if re.search(r"(?i)\b(moods?|modes?|games?|play|gaming|prepare|get ready|set ?up|ready for|valorant|valo|minecraft|gta)\b|"
                  r"وضع|مود|لعبة|جهز", text):
         always |= {"set_mood", "launch_game"}
-    if CHESS_RE.search(text):                 # chess is not football, and "game" here is not a video game
+    chess_talk = about_chess(text)
+    if chess_talk == 1:
+        always |= {n for n in registry.TOOLS if n.startswith("chess_")}
+    elif chess_talk:                          # chess is not football, and "game" here is not a video game
         always = {"ask_user", "research", "click_text", "read_screen_text", "list_controls", "use_control", "set_mood"} | {n for n in registry.TOOLS if n.startswith("chess_")}
     words = set(re.findall(r"[a-z]+", text.lower())) - {"the", "a", "an", "my", "me", "to", "of", "and", "for", "on", "in", "it", "up"}
 

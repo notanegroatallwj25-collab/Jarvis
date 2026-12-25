@@ -25,36 +25,6 @@ NAME = {chess.PAWN: "pawn", chess.KNIGHT: "knight", chess.BISHOP: "bishop", ches
 LEVELS = [("Beginner", 400), ("Novice", 700), ("Casual", 1000), ("Club", 1400), ("Strong", 1800), ("Expert", 2200),
           ("Master", 2600), ("Full strength", None)]
 
-# the best-known openings, as move lists (the longest match names the game)
-OPENINGS = [
-    ("e4", "King's Pawn Opening"), ("d4", "Queen's Pawn Opening"), ("c4", "English Opening"), ("Nf3", "Réti Opening"),
-    ("e4 e5", "Open Game"), ("e4 e5 Nf3 Nc6", "King's Knight Opening"), ("e4 e5 Nf3 Nc6 Bb5", "Ruy López"),
-    ("e4 e5 Nf3 Nc6 Bb5 a6", "Ruy López, Morphy Defense"), ("e4 e5 Nf3 Nc6 Bb5 Nf6", "Ruy López, Berlin Defense"),
-    ("e4 e5 Nf3 Nc6 Bc4", "Italian Game"), ("e4 e5 Nf3 Nc6 Bc4 Bc5", "Giuoco Piano"),
-    ("e4 e5 Nf3 Nc6 Bc4 Nf6", "Two Knights Defense"), ("e4 e5 Nf3 Nc6 Bc4 Bc5 b4", "Evans Gambit"),
-    ("e4 e5 Nf3 Nc6 d4", "Scotch Game"), ("e4 e5 Nf3 Nc6 Nc3 Nf6", "Four Knights Game"),
-    ("e4 e5 Nf3 Nf6", "Petrov's Defense"), ("e4 e5 Nf3 d6", "Philidor Defense"), ("e4 e5 f4", "King's Gambit"),
-    ("e4 e5 Nc3", "Vienna Game"), ("e4 e5 d4 exd4 c3", "Danish Gambit"), ("e4 e5 d4", "Center Game"),
-    ("e4 e5 Qh5", "Wayward Queen Attack"), ("e4 e5 Bc4", "Bishop's Opening"),
-    ("e4 c5", "Sicilian Defense"), ("e4 c5 Nf3 d6", "Sicilian Defense, Modern Variations"),
-    ("e4 c5 Nf3 d6 d4 cxd4 Nxd4 Nf6 Nc3 a6", "Sicilian Najdorf"),
-    ("e4 c5 Nf3 d6 d4 cxd4 Nxd4 Nf6 Nc3 g6", "Sicilian Dragon"), ("e4 c5 Nf3 Nc6", "Sicilian Defense, Old Sicilian"),
-    ("e4 c5 Nf3 e6", "Sicilian Defense, French Variation"), ("e4 c5 c3", "Sicilian Alapin"),
-    ("e4 c5 Nc3", "Closed Sicilian"), ("e4 c5 d4 cxd4 c3", "Smith-Morra Gambit"),
-    ("e4 e6", "French Defense"), ("e4 e6 d4 d5 e5", "French Advance"), ("e4 e6 d4 d5 Nc3", "French, Classical lines"),
-    ("e4 c6", "Caro-Kann Defense"), ("e4 c6 d4 d5 e5", "Caro-Kann Advance"), ("e4 d5", "Scandinavian Defense"),
-    ("e4 d6", "Pirc Defense"), ("e4 g6", "Modern Defense"), ("e4 Nf6", "Alekhine's Defense"),
-    ("d4 d5", "Closed Game"), ("d4 d5 c4", "Queen's Gambit"), ("d4 d5 c4 e6", "Queen's Gambit Declined"),
-    ("d4 d5 c4 dxc4", "Queen's Gambit Accepted"), ("d4 d5 c4 c6", "Slav Defense"), ("d4 d5 Bf4", "London System"),
-    ("d4 Nf6 Bf4", "London System"), ("d4 d5 Nf3 Nf6 Bf4", "London System"), ("d4 Nf6", "Indian Defense"),
-    ("d4 Nf6 c4 g6", "King's Indian / Grünfeld setup"), ("d4 Nf6 c4 g6 Nc3 Bg7", "King's Indian Defense"),
-    ("d4 Nf6 c4 g6 Nc3 d5", "Grünfeld Defense"), ("d4 Nf6 c4 e6 Nc3 Bb4", "Nimzo-Indian Defense"),
-    ("d4 Nf6 c4 e6 Nf3 b6", "Queen's Indian Defense"), ("d4 Nf6 c4 c5", "Benoni Defense"),
-    ("d4 f5", "Dutch Defense"), ("d4 e5", "Englund Gambit"), ("c4 e5", "English, Reversed Sicilian"),
-    ("f4", "Bird's Opening"), ("b3", "Larsen's Opening"), ("g3", "King's Fianchetto Opening"),
-]
-
-
 # ---------------------------------------------------------------- engine and saved game
 ENGINE_URL = "https://github.com/official-stockfish/Stockfish/releases/download/sf_19/stockfish-windows-x86-64-universal.zip"
 ENGINE_SHA = "3c8bf1f9ea66a09350a40df4f632288285ac206d99f33ab5842c408fc30b48a7"
@@ -93,10 +63,23 @@ def engine():
     return _engine
 
 
+_file_lock = threading.Lock()                        # reading and replacing the file never meet: Windows refuses that
+
+
+def _read():
+    for i in range(20):
+        try:
+            with _file_lock, open(GAME_FILE, encoding="utf-8") as f:
+                return json.load(f)
+        except PermissionError:                      # another program has it for a moment: that is not "no game" (the board window lost its premoves)
+            if i == 19:
+                raise
+            time.sleep(0.02)
+
+
 def _load():
     try:
-        with open(GAME_FILE, encoding="utf-8") as f:
-            g = json.load(f)
+        g = _read()
         board = chess.Board(g.get("start", chess.STARTING_FEN))
         for m in g["moves"]:
             board.push_uci(m)
@@ -111,7 +94,15 @@ def _save(board, g):
     tmp = GAME_FILE + ".tmp"
     with open(tmp, "w", encoding="utf-8") as f:
         json.dump(g, f)
-    os.replace(tmp, GAME_FILE)
+    for i in range(20):
+        try:
+            with _file_lock:
+                os.replace(tmp, GAME_FILE)
+            break
+        except PermissionError:                   # a virus scanner looks at it, for example
+            if i == 19:
+                raise
+            time.sleep(0.02)
     version[0] += 1
     if board.move_stack and (board.is_game_over() or g.get("result")):
         _keep_finished(board, g)
@@ -178,16 +169,26 @@ def level_name(elo):
     return f"about {int(elo)} Elo" if elo else "Full strength"
 
 
+def _sans(board):
+    b, out = chess.Board(_start(board)), []
+    for m in board.move_stack:
+        out.append(b.san(m)); b.push(m)
+    return out
+
+
 def opening_name(board):
     """The name of the opening played so far ('' if none is known)."""
-    sans, b = [], chess.Board(_start(board))
-    for m in board.move_stack[:16]:
-        sans.append(b.san(m)); b.push(m)
-    seq, best = " ".join(sans), ("", "")
-    for moves, name in OPENINGS:
-        if (seq == moves or seq.startswith(moves + " ")) and len(moves) > len(best[0]):
-            best = (moves, name)
-    return best[1]
+    from tools import _openings
+    if _start(board) != chess.STARTING_FEN:
+        return ""
+    o = _openings.name_of(_sans(board)[:36])
+    return o.name if o else ""
+
+
+def book_moves(board):
+    """The moves the book of openings knows in this position (as SAN)."""
+    from tools import _openings
+    return list(_openings.children(_sans(board))) if _start(board) == chess.STARTING_FEN and len(board.move_stack) < 36 else []
 
 
 # ---------------------------------------------------------------- words
@@ -401,12 +402,13 @@ def user_moves(board, g, move):
     """Push the user's move; returns (SAN, spoken words, coach note). The coach compares the chances before/after."""
     before = g.get("eval")
     best_before = g.get("best", "")
+    known = book_moves(board)                     # a move of a known opening or gambit is not called a mistake (25 Dec: the Danish Gambit was)
     san, words = board.san(move), spoken(board, move)
     board.push(move)
     after, _ = evaluate(board)
     note = ""
     if before is not None and g.get("coach", True):
-        verdict = judge(before, after, g["jarvis"] == "black")
+        verdict = "" if san in known else judge(before, after, g["jarvis"] == "black")
         if verdict and best_before and best_before != san:
             note = f"That was {'an' if verdict == 'inaccuracy' else 'a'} {verdict}. Better was {best_before}."
         elif verdict:
@@ -454,8 +456,8 @@ def jarvis_reply(board, g):
         jm, san, words, _ = _jarvis_moves(board, g, g.get("think", 1.0))
         parts = [note] if note else []
         parts.append(f"I play {words}.")
-        name = opening_name(board)
-        if name and name != old_opening and name != g.get("opening_said") and len(board.move_stack) <= 12:
+        name = opening_name(board).split(",")[0].replace(":", ",")
+        if name and name != old_opening.split(",")[0].replace(":", ",") and name != g.get("opening_said") and len(board.move_stack) <= 12:
             parts.append(f"This is the {name}.")
             g["opening_said"] = name
         if board.is_game_over():
@@ -520,6 +522,8 @@ def chess_move(move):
     _wait_thinking()
     with game_lock:
         board, g = _game()
+        if g.get("lesson"):
+            return _lesson_move(board, g, move)
         if board.is_game_over():
             return "The game is already over." + _over(board) + " Start a new one with chess_new_game."
         if (board.turn == chess.WHITE) != (g["jarvis"] == "black"):
@@ -536,10 +540,21 @@ def chess_move(move):
         return text
 
 
+def _lesson_move(board, g, move):
+    from tools import chess_lessons as T
+    said, more = T.play(board, g, parse_move(board, move))
+    if more:
+        said = T.answer(g["lesson"]["id"])
+    return "LESSON. Tell him exactly this: " + said
+
+
 @tool("chess_status", "The current state of Jarvis's own chess game (the live board): whose turn, the moves, "
       "the evaluation, the opening and the level. Use it before talking about the game.")
 def chess_status():
     board, g = _game()
+    if g.get("lesson"):
+        from tools import chess_lessons as T
+        return T.brain_note(board, g).strip()
     cp = g.get("eval", 0)
     side = "White" if board.turn else "Black"
     you = "white" if g["jarvis"] == "black" else "black"
@@ -552,7 +567,7 @@ def chess_status():
 
 
 @tool("chess_analyze",
-      "Analyse a chess position like a grandmaster coach: evaluation, win chances and the best 3 lines. "
+      "Engine numbers for a chess position: evaluation, win chances and the best 3 lines. For reasons, plans and 'why' use chess_explain. "
       "Uses the current game unless a FEN or a PGN / move list is given.",
       {"position": {"type": "string", "description": "optional FEN, PGN, or moves like '1. e4 e5 2. Nf3'"},
        "seconds": {"type": "number", "description": "thinking time, default 3"}},
@@ -572,6 +587,8 @@ def analyse_text(board, seconds=3.0):
         pv = info.get("pv", [])[:8]
         lines.append(f"{i}. {board.variation_san(pv) if pv else '?'}  [{_score_words(info['score'], board.turn)}]")
     name = opening_name(board) if board.move_stack else ""
+    if not infos or not infos[0].get("pv"):
+        return f"{side} to move." + _over(board)
     head = (f"{side} to move." + (f" Opening: {name}." if name else "")
             + f" Evaluation: {_score_words(infos[0]['score'], board.turn)}." + _wdl_words(infos[0], board.turn))
     return head + " Best lines:\n" + "\n".join(lines) + _over(board)
@@ -581,6 +598,10 @@ def analyse_text(board, seconds=3.0):
       "The live board also shows it as an arrow.")
 def chess_hint():
     board, g = _game()
+    if g.get("lesson"):
+        from tools import chess_lessons as T
+        with game_lock:
+            return T.hint(board, g)[1]
     with _lock:
         engine().configure({"UCI_LimitStrength": False})
         info = engine().analyse(board, chess.engine.Limit(time=1.5))
@@ -605,6 +626,9 @@ def chess_undo():
 
 
 def undo(board, g):
+    if g.get("lesson"):
+        from tools import chess_lessons as T
+        return T.undo(board, g)
     if len(board.move_stack) <= (1 if g["jarvis"] == "white" else 0):
         return "There are no moves of yours to take back."
     board.pop()

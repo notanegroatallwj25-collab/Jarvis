@@ -30,6 +30,7 @@
   .sq.l { background: var(--light); } .sq.d { background: var(--dark); }
   .sq.last::after { content: ""; position: absolute; inset: 0; background: rgba(45, 212, 191, .42); }
   .sq.sel::after { content: ""; position: absolute; inset: 0; background: rgba(139, 92, 246, .55); }
+  .sq.pre::after { content: ""; position: absolute; inset: 0; background: rgba(248, 113, 113, .55); }
   .sq.check { background: radial-gradient(circle, #ff4d4d 0%, #e0303080 45%, transparent 75%) !important; }
   .sq .dot { position: absolute; left: 50%; top: 50%; width: 30%; height: 30%; transform: translate(-50%, -50%);
     border-radius: 50%; background: rgba(20, 14, 50, .28); z-index: 3; pointer-events: none; }
@@ -89,6 +90,23 @@
     text-align: center; font-size: 18px; font-weight: 700; box-shadow: 0 10px 40px rgba(0,0,0,.6); }
   .banner.show { display: block; }
   .banner button { margin-top: 12px; padding: 8px 18px; }
+  .lesson { display: none; flex: 3; min-height: 0; overflow-y: auto; font-size: 13.5px; line-height: 1.45; }
+  .lesson.show { display: block; }
+  .lesson.show ~ .moves { display: none; }
+  .lesson h4 { margin: 0; font-size: 15px; }
+  .lesson .dim, .dim { color: var(--dim); font-size: 13px; }
+  .lesson .bar { height: 5px; border-radius: 3px; background: var(--panel2); margin: 8px 0; overflow: hidden; }
+  .lesson .bar div { height: 100%; background: var(--teal); transition: width .3s; }
+  .lesson .btns { margin: 8px 0; }
+  .lesson button { padding: 7px 4px; font-size: 13px; }
+  .lesson details { margin-top: 6px; } .lesson summary { cursor: pointer; color: var(--teal); }
+  .lesson p { margin: 6px 0; }
+  select, input[type=text] { width: 100%; background: var(--panel2); color: var(--text); border: 1px solid var(--line);
+    border-radius: 10px; padding: 9px 10px; font: inherit; font-size: 14px; user-select: text; }
+  .modal .card.wide { width: 560px; max-height: 92vh; overflow-y: auto; }
+  .pop { display: flex; flex-wrap: wrap; gap: 6px; max-height: 190px; overflow-y: auto; margin: 10px 0 14px; }
+  .pop button { padding: 6px 10px; font-size: 13px; }
+  #extext { white-space: pre-line; line-height: 1.55; font-size: 14.5px; margin-bottom: 14px; user-select: text; }
   .err { color: var(--bad); font-size: 13px; min-height: 16px; margin-top: 6px; }
   .nogame { text-align: center; color: var(--dim); }
 </style>
@@ -111,19 +129,23 @@
     </div>
     <div class="card"><div class="says"><span class="who">Jarvis</span><span id="said">Drag a piece to move. You can also just tell me your move.</span></div>
       <div class="coach" id="coach"></div><div class="err" id="err"></div></div>
+    <div class="card lesson" id="lesson"></div>
     <div class="card moves" id="moves"></div>
     <div class="card">
-      <div class="btns">
-        <button class="main" onclick="openNew()">New game</button>
+      <div class="btns" style="grid-template-columns:repeat(4,1fr)">
+        <button class="main" onclick="openNew()">New</button>
+        <button class="main" id="learnb" onclick="openLearn()" title="Learn any opening or gambit, step by step">Learn</button>
+        <button id="explainb" onclick="explain()">Explain</button>
         <button id="hintb" onclick="hint()">Hint</button>
         <button id="undob" onclick="undo()">Undo</button>
         <button onclick="flip()">Flip</button>
         <button id="resignb" onclick="resign()">Resign</button>
-        <button onclick="copyPgn()">Copy moves</button>
+        <button onclick="copyPgn()" title="Copy the moves">Copy</button>
       </div>
       <div class="toggles">
         <label><input type="checkbox" id="snd" checked> Sounds</label>
-        <label><input type="checkbox" id="showeval" checked onchange="evalVis()"> Evaluation bar</label>
+        <label><input type="checkbox" id="showeval" checked onchange="evalVis()"> Eval bar</label>
+        <label title="Right mouse button: drag = arrow, click = circle. Shift red, Ctrl blue, Alt yellow. A left click clears them. Tick this to draw with the left button."><input type="checkbox" id="drawmode"> Draw arrows</label>
       </div>
     </div>
   </div>
@@ -142,12 +164,35 @@
   </div>
 </div></div>
 
+<div class="modal" id="learnmodal"><div class="card wide">
+  <h3>Learn an opening</h3>
+  <input type="text" id="opname" maxlength="80" placeholder="Type any opening or gambit, for example Caro-Kann" autocomplete="off">
+  <div class="dim" id="opfound" style="min-height:20px;margin-top:6px"></div>
+  <div class="pop" id="popular"></div>
+  <div class="dim" style="margin-bottom:6px">Level</div>
+  <div class="opts" id="oplevel"><button data-c="beginner" class="on">Beginner</button><button data-c="intermediate">Intermediate</button><button data-c="advanced">Advanced</button></div>
+  <div class="dim" style="margin-bottom:6px">You play</div>
+  <div class="opts" id="opside"><button data-c="" class="on">Its own side</button><button data-c="white">White</button><button data-c="black">Black</button></div>
+  <div class="dim" style="margin-bottom:6px">How</div>
+  <div class="opts" id="opmode"><button data-c="learn" class="on">Step by step</button><button data-c="practice">Test me</button><button data-c="watch">Show me</button></div>
+  <div class="err" id="operr"></div>
+  <div class="btns" style="grid-template-columns:1fr 1fr">
+    <button onclick="closeModal('learnmodal')">Cancel</button><button class="main" id="opstart" onclick="startLesson()">Start</button>
+  </div>
+</div></div>
+
+<div class="modal" id="exmodal"><div class="card wide"><h3>This position</h3><div id="extext"></div>
+  <button class="main" onclick="closeModal('exmodal')">Close</button></div></div>
+
 <script>
 const PIECES = __PIECES__;
 const TOKEN = new URLSearchParams(location.search).get("t") || "";
 const FILES = "abcdefgh";
 let S = null, shownV = -1, flipped = null, sel = null, drag = null, pendingPromo = null, lastAnimKey = "";
 let newColor = "white", newElo = null;
+let pre = [];                    // premoves: moves he made while it is not his turn, played as soon as they are legal
+let marks = [], pen = null;      // his own arrows and circles; pen = the one being drawn now
+let gen = 0, sending = false, sentPly = -1;   // answers of /state that were asked before his move are thrown away
 const boardEl = document.getElementById("board");
 
 function api(path, body) {
@@ -164,7 +209,7 @@ function layout() {
   document.getElementById("evalbar").style.height = size + "px";
   document.getElementById("evalbar").style.marginTop = "0px";
 }
-window.addEventListener("resize", () => { layout(); });
+window.addEventListener("resize", () => { layout(); drawArrow(); });
 
 // ------------------------------------------------------------ board geometry
 function orient() { return flipped !== null ? flipped : (S && S.you === "black"); }
@@ -189,13 +234,31 @@ function parseFen(fen) {
   });
   return map;
 }
+function putMove(map, uci) {     // move a piece on a map (castling and promotion too)
+  const from = uci.slice(0, 2), to = uci.slice(2, 4), p = map[from];
+  if (!p) return;
+  delete map[from];
+  const last = /p/i.test(p) && (to[1] === "8" || to[1] === "1");
+  const k = last ? (uci[4] || "q") : "";
+  map[to] = k ? (p === "P" ? k.toUpperCase() : k) : p;
+  if (/k/i.test(p) && from[0] === "e" && (to[0] === "g" || to[0] === "c") && from[1] === to[1]) {
+    const rk = uci[1], ks = to[0] === "g", h = (ks ? "h" : "a") + rk;
+    if (/r/i.test(map[h] || "")) { map[(ks ? "f" : "d") + rk] = map[h]; delete map[h]; }
+  }
+}
+function boardMap() {            // the pieces he sees: the real position with his premoves played on it
+  if (!S || !S.game) return {};
+  const map = parseFen(S.fen);
+  for (const u of pre) putMove(map, u);
+  return map;
+}
 const isMine = p => p && S && ((S.you === "white") === (p === p.toUpperCase()));
 
 // ------------------------------------------------------------ drawing
 function drawSquares() {
   boardEl.querySelectorAll(".sq").forEach(e => e.remove());
-  const targets = sel ? legalFrom(sel) : [];
-  const map = S && S.game ? parseFen(S.fen) : {};
+  const targets = sel ? targetsFrom(sel) : [];
+  const map = boardMap();
   for (let r = 0; r < 8; r++) for (let c = 0; c < 8; c++) {
     const sq = orient() ? FILES[7 - c] + (r + 1) : FILES[c] + (8 - r);
     const d = document.createElement("div");
@@ -204,6 +267,7 @@ function drawSquares() {
     d.style.left = (c * 12.5) + "%"; d.style.top = (r * 12.5) + "%";
     d.dataset.sq = sq;
     if (S && S.last && S.last.includes(sq)) d.classList.add("last");
+    if (pre.some(u => u.slice(0, 2) === sq || u.slice(2, 4) === sq)) d.classList.add("pre");
     if (sel === sq) d.classList.add("sel");
     if (S && S.check === sq) d.classList.add("check");
     if (r === 7) d.insertAdjacentHTML("beforeend", `<span class="coord f">${sq[0]}</span>`);
@@ -219,7 +283,7 @@ function place(el, sq) {
 function drawPieces(animate) {
   boardEl.querySelectorAll(".pc").forEach(e => e.remove());
   if (!S || !S.game) return;
-  const map = parseFen(S.fen);
+  const map = boardMap();
   for (const sq in map) {
     const el = document.createElement("div");
     el.className = "pc"; el.dataset.sq = sq;
@@ -236,18 +300,31 @@ function drawPieces(animate) {
     }
   }
 }
-function drawArrow() {
-  const svg = document.getElementById("arrows");
-  svg.innerHTML = "";
-  if (!S || !S.hint || S.hint.length < 4) return;
-  const b = boardEl.getBoundingClientRect(), u = b.width / 8;
-  svg.setAttribute("viewBox", `0 0 ${b.width} ${b.height}`);
-  const [c1, r1] = sqXY(S.hint.slice(0, 2)), [c2, r2] = sqXY(S.hint.slice(2, 4));
-  const x1 = (c1 + .5) * u, y1 = (r1 + .5) * u, x2 = (c2 + .5) * u, y2 = (r2 + .5) * u;
-  const ang = Math.atan2(y2 - y1, x2 - x1), head = u * .42;
+const INK = {green: "rgba(74,222,128,.85)", red: "rgba(248,113,113,.88)", blue: "rgba(96,165,250,.88)", yellow: "rgba(251,191,36,.9)", jarvis: "rgba(45,212,191,.85)"};
+function arrowSvg(from, to, color, u) {
+  const mid = q => { const [c, r] = sqXY(q); return [(c + .5) * u, (r + .5) * u]; };
+  const [x1, y1] = mid(from), [x2, y2] = mid(to), dx = x2 - x1, dy = y2 - y1;
+  const a = Math.round(Math.abs(dx) / u), b = Math.round(Math.abs(dy) / u), knight = a + b === 3 && a && b;
+  const [kx, ky] = knight ? (a > b ? [x2, y1] : [x1, y2]) : [x1, y1];           // a knight's arrow has a corner
+  const ang = Math.atan2(y2 - ky, x2 - kx), head = u * .42;
   const ex = x2 - Math.cos(ang) * head * .8, ey = y2 - Math.sin(ang) * head * .8;
-  svg.innerHTML = `<line x1="${x1}" y1="${y1}" x2="${ex}" y2="${ey}" stroke="rgba(45,212,191,.85)" stroke-width="${u * .17}" stroke-linecap="round"/>
-    <polygon points="${x2},${y2} ${x2 - Math.cos(ang - .5) * head},${y2 - Math.sin(ang - .5) * head} ${x2 - Math.cos(ang + .5) * head},${y2 - Math.sin(ang + .5) * head}" fill="rgba(45,212,191,.85)"/>`;
+  const p = [[x1, y1], ...(knight ? [[kx, ky]] : []), [ex, ey]].map(q => q.map(v => v.toFixed(1)).join(",")).join(" ");
+  const h = s => `${x2 - Math.cos(ang + s) * head},${y2 - Math.sin(ang + s) * head}`;
+  return `<g opacity=".9"><polyline points="${p}" fill="none" stroke="${INK[color]}" stroke-width="${u * .16}" stroke-linecap="round" stroke-linejoin="round"/>
+    <polygon points="${x2},${y2} ${h(-.5)} ${h(.5)}" fill="${INK[color]}"/></g>`;
+}
+function drawArrow() {
+  const svg = document.getElementById("arrows"), w = boardEl.clientWidth, u = w / 8;
+  svg.setAttribute("viewBox", `0 0 ${w} ${w}`);
+  let html = "";
+  const his = S && S.game && !pre.length ? [...(S.arrows || []), ...(S.hint ? [S.hint] : [])] : [];
+  for (const h of new Set(his)) html += arrowSvg(h.slice(0, 2), h.slice(2, 4), "jarvis", u);
+  for (const m of pen ? [...marks, pen] : marks) {
+    if (m.to !== m.from) { html += arrowSvg(m.from, m.to, m.color, u); continue; }
+    const [c, r] = sqXY(m.from);
+    html += `<circle cx="${(c + .5) * u}" cy="${(r + .5) * u}" r="${u * .44}" fill="none" stroke="${INK[m.color]}" stroke-width="${u * .07}"/>`;
+  }
+  svg.innerHTML = html;
 }
 function capsImgs(list) {
   const order = "qrbnpQRBNP";
@@ -261,9 +338,11 @@ function drawSide() {
   if (S.over || S.result) st.innerHTML = "<b>Game over.</b> " + (S.result || "");
   else if (S.thinking) st.innerHTML = "<b>Jarvis is thinking…</b>";
   else if (S.your_turn) st.innerHTML = `<b>Your move</b> (${S.you})`;
+  else if (S.lesson) st.innerHTML = S.lesson.done ? "<b>Line finished.</b>" : S.lesson.paused ? "<b>Paused.</b>" : S.lesson.mode === "watch" ? "<b>Watch.</b> Jarvis shows the line." : "Jarvis to move";
   else st.innerHTML = "Jarvis to move";
+  if (pre.length) st.insertAdjacentHTML("beforeend", ` · ${pre.length} premove${pre.length > 1 ? "s" : ""} (right click cancels)`);
   document.getElementById("opening").textContent = S.opening || "";
-  document.getElementById("toplevel").textContent = "· " + S.level;
+  document.getElementById("toplevel").textContent = "· " + (S.lesson ? "lesson" : S.level);
   document.getElementById("said").textContent = S.said || (S.your_turn ? "Your move, sir. Drag a piece, or tell me the move." : "…");
   const co = document.getElementById("coach");
   co.textContent = S.coach || ""; co.className = "coach" + (/blunder/.test(S.coach || "") ? " blunder" : "");
@@ -297,10 +376,44 @@ function drawSide() {
   num.style.color = whiteAhead ? "#4a4470" : "#e9e4f6";
   document.getElementById("undob").disabled = S.thinking;
   document.getElementById("hintb").disabled = !S.your_turn;
-  document.getElementById("resignb").disabled = !!(S.over || S.result);
+  document.getElementById("resignb").disabled = !!(S.over || S.result || S.lesson);
+  document.getElementById("evalbar").style.opacity = S.lesson ? 0 : 1;
+  drawLesson();
   const ban = document.getElementById("banner");
-  if ((S.over || S.result) && S.result) { document.getElementById("bannertext").textContent = S.result; ban.classList.add("show"); }
+  if ((S.over || S.result) && S.result && !S.lesson) { document.getElementById("bannertext").textContent = S.result; ban.classList.add("show"); }
   else ban.classList.remove("show");
+}
+const esc = s => String(s == null ? "" : s).replace(/[&<>"]/g, c => ({"&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;"}[c]));
+let lessonShown = "";
+function drawLesson() {
+  const box = document.getElementById("lesson"), L = S.lesson;
+  box.classList.toggle("show", !!L);
+  if (!L) { lessonShown = ""; return; }
+  const key = JSON.stringify(L);
+  if (key === lessonShown) return;               // do not close what he opened, or the list he is choosing from
+  const open = [...box.querySelectorAll("details")].map(d => d.open);
+  lessonShown = key;
+  const a = L.about, watch = L.mode === "watch" && !L.done;
+  const opt = (v, now, text) => `<option value="${v}"${v === now ? " selected" : ""}>${esc(text)}</option>`;
+  box.innerHTML = `<h4>${esc(L.opening)}</h4>
+    <div class="dim">You are ${L.white ? "White" : "Black"} · ${L.mode === "learn" ? "step by step" : L.mode === "practice" ? "test" : "watching"} · ${L.total ? `move ${L.step} of ${L.total}` : `move ${L.step}`}${L.making ? " · more lines are being made…" : ""}</div>
+    <div class="bar"><div style="width:${L.total ? Math.round(L.step / L.total * 100) : 0}%"></div></div>
+    <select id="lline">${L.line < 0 ? opt(-1, -1, "Surprise line") : ""}${L.lines.map((l, i) => opt(i, L.line, (i + 1) + ". " + l.name)).join("")}</select>
+    <div class="btns">
+      <button data-a="next">Next line</button><button data-a="again">Again</button>
+      ${watch ? (L.paused ? '<button data-a="continue">Continue</button>' : '<button data-a="pause">Pause</button>') : '<button data-a="watch">Show me</button>'}
+      <button data-a="learn">Step by step</button><button data-a="practice">Test me</button><button data-a="play_on">Play on</button>
+    </div>
+    <select id="llevel">${["beginner", "intermediate", "advanced"].map(v => opt(v, L.level, "Level: " + v)).join("")}</select>
+    <details><summary>Ideas and plans</summary><p>${esc(a.idea)}</p><p><b>White:</b> ${esc(a.white)}</p><p><b>Black:</b> ${esc(a.black)}</p>${a.watch ? `<p><b>Watch out:</b> ${esc(a.watch)}</p>` : ""}</details>
+    <details><summary>Common mistakes (${L.mistakes.length})</summary>${L.mistakes.map(m => `<p><b>${esc(m.words[0].toUpperCase() + m.words.slice(1))}</b> <span class="dim">after ${esc(m.after)}</span><br>${esc(m.why)}</p>`).join("") || "<p>None yet.</p>"}</details>`;
+  box.querySelectorAll("details").forEach((d, i) => d.open = !!open[i]);
+  box.querySelectorAll("button").forEach(b => b.onclick = () => {
+    const k = b.dataset.a;
+    lesson(["learn", "practice", "watch"].includes(k) ? {action: "again", mode: k} : {action: k});
+  });
+  document.getElementById("lline").onchange = e => lesson({action: "again", line: +e.target.value + 1});
+  document.getElementById("llevel").onchange = e => lesson({action: "again", level: e.target.value});
 }
 function render(animate) {
   drawSquares(); drawPieces(animate); drawArrow(); drawSide();
@@ -323,6 +436,36 @@ function tick(capture) {
 // ------------------------------------------------------------ moving
 function legalFrom(sq) { return S && S.legal ? [...new Set(S.legal.filter(u => u.startsWith(sq)).map(u => u.slice(2, 4)))] : []; }
 function canMove() { return S && S.game && S.your_turn && !S.thinking; }
+function canPremove() {
+  return !!(S && S.game && !S.over && !S.result && !canMove() && !(S.lesson && (S.lesson.done || S.lesson.mode === "watch")));
+}
+function premoveTargets(sq) {    // every square the piece could ever reach from here: what is in the way may have moved by then
+  const p = boardMap()[sq]; if (!p) return [];
+  const f = FILES.indexOf(sq[0]), r = +sq[1], out = [], k = p.toLowerCase(), up = p === "P" ? 1 : -1;
+  for (let x = 0; x < 8; x++) for (let y = 1; y <= 8; y++) {
+    const dx = Math.abs(x - f), dy = Math.abs(y - r);
+    if (!dx && !dy) continue;
+    const line = !dx || !dy, diag = dx === dy;
+    if (k === "n" ? dx * dy === 2 : k === "b" ? diag : k === "r" ? line : k === "q" ? line || diag
+      : k === "k" ? Math.max(dx, dy) === 1 || (f === 4 && !dy && dx === 2 && r === (p === "K" ? 1 : 8))
+      : (y - r === up && dx <= 1) || (!dx && y - r === 2 * up && r === (p === "P" ? 2 : 7))) out.push(FILES[x] + y);
+  }
+  return out;
+}
+function targetsFrom(sq) { return canMove() ? legalFrom(sq) : canPremove() ? premoveTargets(sq) : []; }
+function act(from, to) {         // a move now, or a premove
+  if (canMove()) return tryMove(from, to);
+  if (!canPremove() || !premoveTargets(from).includes(to)) return false;
+  pre.push(from + to); sel = null;
+  render(false);
+  return true;
+}
+function dropPre() { if (!pre.length) return false; pre = []; sel = null; render(false); return true; }
+function runPre() {              // it is his turn again: play the first premove if it is legal, else forget them all
+  if (!pre.length || !canMove()) return;
+  const u = pre.shift(), full = S.legal.find(x => x === u || x === u + "q");
+  if (full) send(full); else { pre = []; render(false); }
+}
 function tryMove(from, to) {
   const opts = S.legal.filter(u => u.slice(0, 4) === from + to);
   if (!opts.length) return false;
@@ -333,21 +476,19 @@ function tryMove(from, to) {
 function send(uci) {
   sel = null;
   // show it at once (Jarvis's answer comes from the server)
-  const map = parseFen(S.fen), capture = !!map[uci.slice(2, 4)];
-  S.your_turn = false; S.thinking = true; S.legal = []; S.hint = ""; S.last = [uci.slice(0, 2), uci.slice(2, 4)];
-  const p = map[uci.slice(0, 2)];
-  delete map[uci.slice(0, 2)];
-  map[uci.slice(2, 4)] = uci.length === 5 ? (S.you === "white" ? uci[4].toUpperCase() : uci[4]) : p;
-  if ((p === "K" || p === "k") && Math.abs(FILES.indexOf(uci[0]) - FILES.indexOf(uci[2])) === 2) {   // castling: the rook too
-    const r = uci[1], kside = uci[2] === "g";
-    map[(kside ? "f" : "d") + r] = map[(kside ? "h" : "a") + r]; delete map[(kside ? "h" : "a") + r];
-  }
+  const map = parseFen(S.fen), capture = !!map[uci.slice(2, 4)], ply = S.moves.length;
+  if (/p/i.test(map[uci.slice(0, 2)]) && uci[0] !== uci[2] && !capture) delete map[uci[2] + uci[1]];      // en passant
+  S.your_turn = false; S.thinking = true; S.legal = []; S.hint = ""; S.arrows = []; S.last = [uci.slice(0, 2), uci.slice(2, 4)];
+  putMove(map, uci);
   S.fen = toFen(map) + " " + S.fen.split(" ").slice(1).join(" ");
+  gen++; sending = true; sentPly = ply;
   render(false);
   tick(capture);
   document.getElementById("err").textContent = "";
-  api("/move", {uci}).then(r => { if (r.error) { document.getElementById("err").textContent = r.error; } poll(true); });
+  const done = error => { sending = false; gen++; shownV = -1; if (error) { pre = []; showErr(error); } poll(true); };
+  api("/move", {uci, ply}).then(r => done(r.error), () => done("Jarvis did not answer."));
 }
+function showErr(text) { document.getElementById("err").textContent = text || ""; }
 function toFen(map) {
   let out = [];
   for (let r = 8; r >= 1; r--) {
@@ -372,11 +513,26 @@ function askPromo(from, to) {
   box.classList.add("show");
   pendingPromo = true;
 }
+// his own arrows: right button (or the left one with "Draw arrows" on). Same arrow again = away
+const inkOf = e => e.shiftKey ? "red" : e.ctrlKey ? "blue" : e.altKey ? "yellow" : "green";
+function endDrag() { if (!drag) return; drag.el.classList.remove("drag"); drag = null; sel = null; render(false); }
+boardEl.addEventListener("contextmenu", e => e.preventDefault());
 boardEl.addEventListener("pointerdown", e => {
-  if (!canMove()) return;
   const sq = sqAt(e.clientX, e.clientY); if (!sq) return;
-  const map = parseFen(S.fen);
-  if (sel && sel !== sq && legalFrom(sel).includes(sq)) { const f = sel; sel = null; tryMove(f, sq); return; }
+  if (e.button === 2 || (e.button === 0 && document.getElementById("drawmode").checked)) {
+    e.preventDefault();
+    if (drag) { endDrag(); return; }
+    if (e.button === 2 && dropPre()) return;
+    pen = {from: sq, to: sq, color: inkOf(e)};
+    boardEl.setPointerCapture(e.pointerId); drawArrow();
+    return;
+  }
+  if (e.button !== 0 || drag) return;
+  if (pen) { pen = null; drawArrow(); return; }
+  if (marks.length) { marks = []; drawArrow(); }
+  if (!canMove() && !canPremove()) return;
+  const map = boardMap();
+  if (sel && sel !== sq && !isMine(map[sq]) && targetsFrom(sel).includes(sq)) { const f = sel; sel = null; act(f, sq); return; }
   if (!isMine(map[sq])) { if (sel) { sel = null; drawSquares(); } return; }
   const el = boardEl.querySelector(`.pc[data-sq="${sq}"]`); if (!el) return;
   const wasSel = sel === sq;
@@ -388,26 +544,35 @@ boardEl.addEventListener("pointerdown", e => {
   boardEl.setPointerCapture(e.pointerId);
 });
 function moveDrag(e) {
+  if (pen) { const to = sqAt(e.clientX, e.clientY); if (to && to !== pen.to) { pen.to = to; drawArrow(); } return; }
   if (!drag) return;
+  if (e.buttons & 2) { endDrag(); return; }                    // right button while dragging: put the piece back
   if (Math.abs(e.clientX - drag.x0) + Math.abs(e.clientY - drag.y0) > 4) drag.moved = true;
   const u = drag.b.width / 8;
   drag.el.style.transform = `translate(${e.clientX - drag.b.left - u / 2}px, ${e.clientY - drag.b.top - u / 2}px)`;
   boardEl.querySelectorAll(".sq.hover").forEach(x => x.classList.remove("hover"));
   const sq = sqAt(e.clientX, e.clientY);
-  if (sq && legalFrom(drag.sq).includes(sq)) { const t = boardEl.querySelector(`.sq[data-sq="${sq}"]`); t && t.classList.add("hover"); }
+  if (sq && targetsFrom(drag.sq).includes(sq)) { const t = boardEl.querySelector(`.sq[data-sq="${sq}"]`); t && t.classList.add("hover"); }
 }
 boardEl.addEventListener("pointermove", moveDrag);
+boardEl.addEventListener("pointercancel", () => { pen = null; endDrag(); drawArrow(); });
 boardEl.addEventListener("pointerup", e => {
+  if (pen) {
+    const m = pen, same = x => x.from === m.from && x.to === m.to; pen = null;
+    const old = marks.find(same); marks = marks.filter(x => !same(x));
+    if (!old || old.color !== m.color) marks.push(m);
+    drawArrow(); return;
+  }
   if (!drag) return;
   const d = drag; drag = null;
   d.el.classList.remove("drag");
   boardEl.querySelectorAll(".sq.hover").forEach(x => x.classList.remove("hover"));
   const to = sqAt(e.clientX, e.clientY);
-  if (to && to !== d.sq && tryMove(d.sq, to)) return;
+  if (to && to !== d.sq && act(d.sq, to)) { poll(true); return; }
   place(d.el, d.sq);
   if (d.wasSel && !d.moved) { sel = null; drawSquares(); }     // clicked the chosen piece again: let go of it
 });
-document.addEventListener("keydown", e => { if (e.key === "Escape") { sel = null; document.getElementById("promo").classList.remove("show"); drawSquares(); } });
+document.addEventListener("keydown", e => { if (e.key === "Escape") { pre = []; marks = []; pen = null; if (drag) endDrag(); sel = null; for (const m of ["newmodal", "learnmodal", "exmodal"]) closeModal(m); if (S) render(false); document.getElementById("promo").classList.remove("show"); drawSquares(); } });
 
 // ------------------------------------------------------------ buttons
 function openNew() {
@@ -426,14 +591,67 @@ function openNew() {
 document.querySelectorAll("#colors button").forEach(b => b.onclick = () => {
   newColor = b.dataset.c; document.querySelectorAll("#colors button").forEach(x => x.classList.remove("on")); b.classList.add("on");
 });
+function closeModal(id) { document.getElementById(id).classList.remove("show"); }
+function fresh() { pre = []; marks = []; sel = null; flipped = null; showErr(""); }
+
+// ------------------------------------------------------------ lessons
+const pick = {oplevel: "beginner", opside: "", opmode: "learn"};
+for (const id in pick) document.querySelectorAll(`#${id} button`).forEach(b => b.onclick = () => {
+  pick[id] = b.dataset.c; document.querySelectorAll(`#${id} button`).forEach(x => x.classList.toggle("on", x === b));
+});
+let findTimer = 0;
+const opname = document.getElementById("opname");
+function openLearn() {
+  document.getElementById("operr").textContent = "";
+  document.getElementById("learnmodal").classList.add("show");
+  opname.focus();
+  const box = document.getElementById("popular");
+  if (!box.children.length) api("/lesson", {action: "popular"}).then(r => {
+    box.innerHTML = "";
+    for (const n of r.names || []) { const b = document.createElement("button"); b.textContent = n; b.onclick = () => { opname.value = n; lookUp(); }; box.appendChild(b); }
+  });
+}
+function lookUp() {
+  const f = document.getElementById("opfound"), asked = opname.value.trim();
+  if (!asked) { f.textContent = ""; return; }
+  api("/lesson", {action: "find", opening: asked}).then(r => {
+    if (opname.value.trim() !== asked) return;
+    f.textContent = r.name ? `${r.name} (${r.white ? "White" : "Black"}): ${r.moves}` : "Not in the book." + ((r.near || []).length ? " Close: " + r.near.join(" · ") : "");
+  });
+}
+opname.addEventListener("input", () => { clearTimeout(findTimer); findTimer = setTimeout(lookUp, 250); });
+opname.addEventListener("keydown", e => { if (e.key === "Enter") startLesson(); });
+function startLesson() {
+  const b = document.getElementById("opstart"), err = document.getElementById("operr");
+  if (b.disabled) return;
+  if (!opname.value.trim()) { err.textContent = "Choose an opening or type its name."; return; }
+  b.disabled = true; b.textContent = "Preparing…"; err.textContent = "";
+  const end = text => { b.disabled = false; b.textContent = "Start"; err.textContent = text || ""; };
+  api("/lesson", {action: "start", opening: opname.value.trim(), level: pick.oplevel, side: pick.opside, mode: pick.opmode}).then(r => {
+    end(r.error); if (r.error) return;
+    closeModal("learnmodal"); fresh(); poll(true);
+  }, () => end("Jarvis did not answer."));
+}
+function lesson(body) {
+  pre = []; showErr("");
+  api("/lesson", body).then(r => { showErr(r.error); if (r.error) lessonShown = ""; if (!r.error && body.action !== "pause") { marks = []; sel = null; } shownV = -1; poll(true); }, () => showErr("Jarvis did not answer."));
+}
+function explain() {
+  const b = document.getElementById("explainb"); b.disabled = true; showErr("");
+  api("/explain", {}).then(r => {
+    b.disabled = false;
+    if (r.error) { showErr(r.error); return; }
+    document.getElementById("extext").textContent = r.text; document.getElementById("exmodal").classList.add("show");
+  }, () => { b.disabled = false; showErr("Jarvis did not answer."); });
+}
 function closeNew() { document.getElementById("newmodal").classList.remove("show"); }
 function startNew() {
-  closeNew(); flipped = null; sel = null;
+  closeNew(); fresh();
   document.getElementById("said").textContent = "Setting up the board…";
   api("/new", {color: newColor, elo: newElo}).then(() => poll(true));
 }
-function hint() { api("/hint", {}).then(r => { if (r.error) document.getElementById("err").textContent = r.error; else document.getElementById("said").textContent = `Try ${r.san} (${r.words}).`; poll(true); }); }
-function undo() { api("/undo", {}).then(r => { if (r.error) document.getElementById("err").textContent = r.error; poll(true); }); }
+function hint() { api("/hint", {}).then(r => { if (r.error) document.getElementById("err").textContent = r.error; else document.getElementById("said").textContent = r.said || `Try ${r.san} (${r.words}).`; poll(true); }); }
+function undo() { pre = []; api("/undo", {}).then(r => { if (r.error) document.getElementById("err").textContent = r.error; poll(true); }); }
 function resign() { if (confirm("Resign this game?")) api("/resign", {}).then(() => poll(true)); }
 function flip() { flipped = !orient(); render(false); }
 function evalVis() { document.getElementById("evalbar").style.visibility = document.getElementById("showeval").checked ? "visible" : "hidden"; }
@@ -448,8 +666,10 @@ let polling = false;
 function poll(force) {
   if (polling && !force) return;
   polling = true;
+  const asked = gen;
   api("/state").then(s => {
     polling = false;
+    if (asked !== gen || sending) return;                      // older than his last move
     if (drag || pendingPromo && document.getElementById("promo").classList.contains("show")) return;
     pendingPromo = null;
     const changed = s.v !== shownV || !S || s.thinking !== S.thinking;
@@ -458,10 +678,15 @@ function poll(force) {
     const key = s.moves ? s.moves.length + ":" + (s.last || []).join("") : "";
     const animate = newMove && key !== lastAnimKey && !(S && S.last && S.last.join("") === (s.last || []).join("") && S.fen.split(" ")[0] === s.fen.split(" ")[0]);
     const capture = newMove && S && S.fen && s.last && !!parseFen(S.fen)[s.last[1]];
+    const goesOn = S && S.moves && s.moves && S.you === s.you && S.moves.every((m, i) => m === s.moves[i]);
+    if (pre.length && (!goesOn || s.over || s.result || (s.your_turn && !s.thinking && s.moves.length <= sentPly))) pre = [];   // another game, or his move was taken back
+    if (!goesOn) marks = [];
     S = s; shownV = s.v; lastAnimKey = key;
-    if (sel && !(S.legal || []).some(u => u.startsWith(sel))) sel = null;
+    if (sel && canMove() && !S.legal.some(u => u.startsWith(sel))) sel = null;
+    if (sel && !canMove() && !canPremove()) sel = null;
     render(animate);
     if (animate) tick(capture);
+    runPre();
   }).catch(() => { polling = false; document.getElementById("status").textContent = "Jarvis is not running (the board reconnects by itself)."; });
 }
 layout();

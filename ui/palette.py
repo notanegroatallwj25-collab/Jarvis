@@ -6,7 +6,7 @@ from ui import theme
 from ui.settings_page import SECTIONS
 P = theme.P
 
-ASK = [("🎮  Make me a game", "make me a game"), ("♟  New chess game", "let's play chess"), ("♟  Review my last chess game", "review my last chess game"),
+ASK = [("🎮  Make me a game", "make me a game"), ("♟  New chess game", "let's play chess"), ("♟  Learn a chess opening", "teach me the italian game"), ("♟  Review my last chess game", "review my last chess game"),
        ("♟  Practise my biggest chess mistake", "let me practise my biggest mistake from my last chess game"),
        ("☀  Morning briefing", "give me my briefing"), ("🖥  How is my PC doing?", "how is my PC doing?"),
        ("✉  Important emails", "did I miss any important email?"), ("🕌  Next prayer", "when is the next prayer?"),

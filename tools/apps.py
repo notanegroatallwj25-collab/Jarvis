@@ -141,6 +141,10 @@ def _quick_site(a, r, lang):
       "calculator, notepad, paint, settings, spotify, discord, word, excel, vs code). Checks a window appeared.",
       {"name": S("app name")}, screen=True, quick=_quick_app)
 def open_app(name):
+    from tools import files
+    folder = files.known_folder(name) if re.search(r"(?i)folder|directory|[\\/:]", name) or not find_app(name)[0] else None
+    if folder:                                       # "open the Videos folder" (24 Dec: no app is called that)
+        return open_folder(folder)
     match, seen = _open(name, fresh=1)               # an old window of it may be there already: the new one is meant
     if seen:
         front = _to_front(seen)
@@ -148,6 +152,18 @@ def open_app(name):
                ", but Windows keeps another window in front of it. Use switch_window before typing or clicking.")
     return (f"Started {match}. Its window has not appeared yet: big programs, launchers and games can take 10 to 30 "
             "seconds to open, or open in the tray. Tell him it is starting, not that it failed.")
+
+
+@tool("open_folder", "Show a folder in the Windows Explorer: videos, downloads, documents, desktop, pictures, music, 'program files x86', 'drive c' or a full path.",
+      {"path": S("folder name or full path")}, screen=True,
+      quick=lambda a, r, lang: "تم فتح المجلد." if lang == "ar" else f"Your {os.path.basename(r[7:].rstrip('.')) or r[7:].rstrip('.')} folder is open, sir.")
+def open_folder(path):
+    from tools import files
+    p = files.known_folder(path)
+    if not p:
+        raise ToolError(f"I found no folder called {path}. find_files looks for one by name.")
+    os.startfile(p)
+    return f"Opened {p}."
 
 
 def _to_front(win):

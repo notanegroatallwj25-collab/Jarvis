@@ -73,6 +73,9 @@ def _open(name):
     if page:
         want = next((p for p in jw.PAGES if page.group(1) in (p.lower(), p.lower().split(" ")[0])), None)
         return ("jarvis_window", {"action": "page", "page": want}, None) if want else None
+    if re.search(r" folder$", name) or name in ("downloads", "documents", "videos", "pictures"):
+        from tools import files
+        return ("open_folder", {"path": name}, None) if files.known_folder(name) else None
     if name in _SITES:
         return "open_website", {"url": _SITES[name]}, None
     if re.fullmatch(r"(?:www\.)?[a-z0-9-]+\.(?:com|org|net|io|ps|edu)", name):
@@ -92,6 +95,10 @@ def understand(text):
     wish = builder.understand(text)
     if wish:                                     # "make me a game": straight to work
         return "make_project", {"wish": wish[1], "kind": wish[0]}, None
+    from tools import chess_lessons
+    lesson = chess_lessons.understand(text)
+    if lesson:                                   # "teach me the danish gambit", "next line"
+        return "chess_lesson", lesson, None
     if not text or len(text) > 90:
         return None
     t = plain(text)

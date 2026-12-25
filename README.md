@@ -51,13 +51,23 @@ Free plans have limits per minute and per day, and the services change them. Wit
 - "In the settings, turn on night light and make the text bigger" (he uses the mouse himself, looks if it worked, and goes on with what is missing)
 - "Tidy up my Downloads folder" (you see a preview first, and it can be undone)
 - "Remind me in 10 minutes to stretch"
-- "Let's play chess"
+- "Let's play chess" (on the live board you can premove, and draw arrows with the right mouse button)
+- "Teach me the Caro-Kann", "test me on the London System", "how do I play against the Danish Gambit"
+- "Open my Videos folder", "what fills my C drive?"
 
 To stop him: say **stop**, press **Esc twice**, or press the red STOP button.
 
 ### Games with Unity
 
 Say "make me a small racing game **with Unity**". Jarvis writes the game in C#, builds it with the Unity editor on your PC (no window opens), plays it himself, repairs it and starts it. You get the finished `Build\Game.exe` and a normal Unity project that you can open in Unity Hub. You need Unity 6 with *Windows Build Support*, installed with Unity Hub, and a free Unity licence. These are small games made from simple shapes. Without Unity he tells you so and offers a web game.
+
+### Chess lessons
+
+Ask for **any opening or gambit by name** (about 3,700 are known), or press **Learn** on the chess board. You play every move yourself: Jarvis shows it with an arrow, says why, answers for the other side, and explains a wrong move and takes it back. There are three levels, other lines, traps, common mistakes and the plan of both sides. **Test me** gives no help, **Show me** plays the line for you, **Play on** makes a real game of it. **Explain** describes any position: who is better, the threat, the best moves and why.
+
+32 popular openings are ready-made. Any other one is worked out on your PC: the first line in some seconds, the rest in one or two minutes. Lines and reasons come from the opening book and Stockfish, not from an AI's memory. They are sound, but a chess book by a master explains more.
+
+On the board: **premove** by moving while Jarvis thinks (several in a row are fine, a right click cancels them). **Right mouse button**: drag for an arrow, click for a circle; Shift, Ctrl and Alt change the colour, a left click clears them.
 
 ### How making things works
 
@@ -86,4 +96,4 @@ This repository is the complete program; `Jarvis.zip` holds the same files. To r
 
 ## Licence
 
-GPL-3.0, see [LICENSE](LICENSE). It includes three.js (MIT) and the IBM Plex Sans Arabic font (OFL). The installer adds Freefall (MIT). Jarvis downloads Stockfish (GPL-3.0) and the speech models when they are first needed. Not connected to Marvel, or to any of the AI services.
+GPL-3.0, see [LICENSE](LICENSE). It includes three.js (MIT) and the IBM Plex Sans Arabic font (OFL). The installer adds Freefall (MIT). The names of the chess openings are from [lichess-org/chess-openings](https://github.com/lichess-org/chess-openings) (CC0). Jarvis downloads Stockfish (GPL-3.0) and the speech models when they are first needed. Not connected to Marvel, or to any of the AI services.

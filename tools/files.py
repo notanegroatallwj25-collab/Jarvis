@@ -16,6 +16,32 @@ def alias_path(alias):
         if os.path.isdir(c): return c
     return os.path.join(HOME, ALIASES[alias])
 
+def real_home(p):
+    """C:\\Users\\<a name that does not exist>\\Desktop -> his real home folder (the brain guesses the name from how he is called)."""
+    m = re.match(r"(?i)^([a-z]:[\\/]users)[\\/]([^\\/]+)(.*)$", p)
+    return HOME + m.group(3) if m and os.path.isdir(m.group(1)) and not os.path.exists(os.path.join(m.group(1), m.group(2))) else p
+
+
+def known_folder(name):
+    """The folder he means by 'videos', 'the downloads folder', 'program files x86', 'drive c' or a full path; None when there is none."""
+    n = re.sub(r"(?i)^(?:open |go to )?(?:the |my |up )*|\s+(?:folder|directory)$", "", str(name).strip().strip('"')).strip()
+    low = re.sub(r"[()]", "", n.lower())
+    if low.rstrip("s") + "s" in ALIASES or low in ALIASES:
+        p = alias_path(low if low in ALIASES else low.rstrip("s") + "s")
+    elif re.fullmatch(r"(?:drive |disk )?([a-z])(?: drive| disk|:|:\\|:/)?", low) and len(low) > 1:
+        p = re.search(r"\b([a-z])\b", low).group(1).upper() + ":\\"
+    elif low in ("program files x86", "program files 86", "program file x86"):
+        p = os.environ.get("ProgramFiles(x86)", "")
+    elif low in ("program files", "program file"):
+        p = os.environ.get("ProgramW6432") or os.environ.get("ProgramFiles", "")
+    elif low in ("home", "user", "home directory"):
+        p = HOME
+    else:
+        p = os.path.expandvars(os.path.expanduser(n))
+        p = real_home(p) if os.path.isabs(p) else ""
+    return os.path.abspath(p) if p and os.path.isdir(p) else None
+
+
 def resolve(path):
     """Turn 'desktop/video.mp4' or 'notes.txt' into a full path, and refuse anything outside the allowlist."""
     p = os.path.expandvars(os.path.expanduser(str(path).strip().strip('"')))
@@ -25,7 +51,7 @@ def resolve(path):
         p = os.path.join(alias_path(first), *parts[1:])
     elif not os.path.isabs(p):
         p = os.path.join(alias_path("desktop"), p)
-    p = os.path.abspath(p)
+    p = os.path.abspath(real_home(p))
     if not permissions.path_allowed(p):
         raise PermissionError(f"{p} is outside the allowed folders in config.yaml")
     return p

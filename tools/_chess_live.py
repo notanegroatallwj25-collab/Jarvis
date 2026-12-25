@@ -46,6 +46,10 @@ def state():
     sans, b = [], chess.Board(C._start(board))
     for m in board.move_stack:
         sans.append(b.san(m)); b.push(m)
+    L = g.get("lesson")
+    if L:
+        from tools import chess_lessons as T
+        your_turn = your_turn and not L["done"] and L["mode"] != "watch"
     cp = g.get("eval", 0) or 0
     if abs(cp) >= 9000:
         mate_in = max(1, (10000 - abs(cp)))
@@ -68,7 +72,8 @@ def state():
             "opening": C.opening_name(board) if board.move_stack else "", "level": C.level_name(g.get("elo")),
             "elo": g.get("elo"), "said": g.get("said", ""), "coach": g.get("coach_note", ""),
             "hint": g.get("hint", ""), "over": board.is_game_over(), "result": g.get("result", "") or C._over(board).strip(),
-            "captured": captured, "levels": [[n, e] for n, e in C.LEVELS]}
+            "captured": captured, "levels": [[n, e] for n, e in C.LEVELS],
+            "lesson": T.view(board, g) if L else None, "arrows": T.arrows(board, g) if L else []}
 
 
 def _reply_in_background(board, g):
@@ -84,13 +89,16 @@ def _reply_in_background(board, g):
     threading.Thread(target=run, daemon=True, name="chess-reply").start()
 
 
-def do_move(uci):
+def do_move(uci, ply=None):
+    """His move from the page. ply: how many moves the page had seen, so a premove can never land on another position."""
     if C.thinking.is_set():
         return {"error": "Wait for my move, sir."}
     with C.game_lock:
         board, g = C._load()
         if board is None:
             return {"error": "No game. Press New game."}
+        if isinstance(ply, int) and ply != len(board.move_stack):
+            return {"error": "The position has changed. Please move again."}
         if board.is_game_over():
             return {"error": "The game is over. Press New game."}
         if (board.turn == chess.WHITE) != (g["jarvis"] == "black"):
@@ -101,6 +109,8 @@ def do_move(uci):
             return {"error": "That is not a move."}
         if m not in board.legal_moves:
             return {"error": "That move is not legal."}
+        if g.get("lesson"):
+            return _lesson_move(board, g, m)
         C.thinking.set()                           # from now on: no second move until Jarvis has answered
         try:
             san, words, note = C.user_moves(board, g, m)
@@ -111,6 +121,77 @@ def do_move(uci):
             raise
         _reply_in_background(board, g)
     return {"ok": True}
+
+
+def _lesson_move(board, g, m):
+    from tools import chess_lessons as T
+    try:
+        said, more = T.play(board, g, m)
+    except C.ToolError as e:
+        return {"error": str(e)}
+    if more:
+        C.thinking.set()
+        T.answer_soon(g["lesson"]["id"])
+    else:
+        _say(said)
+    return {"ok": True}
+
+
+def do_lesson(body):
+    """The lesson buttons of the page. A new opening is made in the background: the page shows that he is busy."""
+    from tools import chess_lessons as T, _opening_notes as N, _openings as B
+    what = str(body.get("action", ""))
+    white = {"white": True, "black": False}.get(str(body.get("side", "")))
+    try:
+        if what == "find":
+            found, sure = B.find(str(body.get("opening", ""))[:80])
+            ok = bool(found) and sure >= 0.8
+            return {"ok": True, "name": found.name if ok else "", "moves": C._moves_text(_board_of(found.moves)) if ok else "", "white": bool(ok and found.by_white),
+                    "near": [] if ok else B.near(str(body.get("opening", ""))[:80])}
+        if what == "popular":
+            return {"ok": True, "names": N.POPULAR, "count": len(B.book()[0])}
+        if what == "pause":
+            T.pause()
+            return {"ok": True}
+        if what == "continue":
+            said = T.go_on()
+        elif what == "play_on":
+            board, g, said, mine = T.play_on()
+            if mine:
+                C.thinking.set()
+                _reply_in_background(board, g)
+        elif what == "start":
+            found, sure = B.find(str(body.get("opening", ""))[:80])
+            if not found or sure < 0.8:
+                return {"error": "I do not know that opening. Try another name."}
+            said = T.start(found, white, str(body.get("level", "")), str(body.get("mode", "")))[2]
+        elif what in ("next", "again"):
+            line = body.get("line")
+            said = T.change(line if isinstance(line, int) else None, str(body.get("mode", "")), str(body.get("level", "")), white, 1 if what == "next" else 0)
+        else:
+            return {"error": "I do not know that button."}
+    except C.ToolError as e:
+        return {"error": str(e)}
+    _say(said)
+    return {"ok": True}
+
+
+def _board_of(moves):
+    b = chess.Board()
+    for s in moves:
+        b.push_san(s)
+    return b
+
+
+def do_explain():
+    """The Explain button: the position in words, shown on the page and its first part said."""
+    from tools import chess_lessons as T
+    board, g = C._load()
+    if board is None:
+        return {"error": "There is no position to explain."}
+    text = T.explain(board, "", chess.BLACK if g["jarvis"] == "white" else chess.WHITE)
+    _say(" ".join(line.split(" Line:")[0] for line in text.split("\n")[:3]))
+    return {"ok": True, "text": text}
 
 
 def do_new(color, elo):
@@ -141,6 +222,13 @@ def do_hint():
         board, g = C._load()
         if board is None or board.is_game_over():
             return {"error": "No move to suggest."}
+        if g.get("lesson"):
+            from tools import chess_lessons as T
+            try:
+                move, said = T.hint(board, g)
+            except C.ToolError as e:
+                return {"error": str(e)}
+            return {"ok": True, "said": said}
     cp, best = C.evaluate(board, 1.0)
     if not best:
         return {"error": "No move to suggest."}
@@ -154,7 +242,7 @@ def do_hint():
 def do_resign():
     with C.game_lock:
         board, g = C._load()
-        if board is None or board.is_game_over() or g.get("result"):
+        if board is None or board.is_game_over() or g.get("result") or g.get("lesson"):
             return {"error": "No game to resign."}
         g["result"] = f"You resigned: {g['jarvis']} wins."
         g["said"] = "Good game, sir. Want a rematch?"
@@ -209,13 +297,17 @@ class _Handler(BaseHTTPRequestHandler):
         path = urlparse(self.path).path
         try:
             if path == "/move":
-                r = do_move(str(body.get("uci", ""))[:6])
+                r = do_move(str(body.get("uci", ""))[:6], body.get("ply"))
             elif path == "/new":
                 r = do_new(str(body.get("color", "white")), body.get("elo"))
             elif path == "/undo":
                 r = do_undo()
             elif path == "/hint":
                 r = do_hint()
+            elif path == "/lesson":
+                r = do_lesson(body if isinstance(body, dict) else {})
+            elif path == "/explain":
+                r = do_explain()
             elif path == "/resign":
                 r = do_resign()
             else:
