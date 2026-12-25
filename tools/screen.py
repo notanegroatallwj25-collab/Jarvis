@@ -257,6 +257,8 @@ def paste(text, before=0.3):
 
 @tool("look_at_screen", "Get a screenshot of the screen right now.", screen=True, vision=True)
 def look_at_screen():
+    from core import events
+    events.looked_at = events.task_text
     return "Screenshot attached."
 
 # ---------------------------------------------------------------- did the click do anything?

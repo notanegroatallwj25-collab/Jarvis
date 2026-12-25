@@ -1,7 +1,7 @@
 """Simple commands that need no AI: "what time is it", "volume up", "open Spotify", "when is Asr".
 Only when the WHOLE sentence is that command. Anything else, or anything unclear, goes to the brain as always."""
 import datetime, os, re, time
-from core import tool_registry as registry
+from core import config, tool_registry as registry
 
 _START = re.compile(r"(?i)^(?:(?:hey|hi|hello|ok|okay|yo|please|can you|could you|would you|will you|just|now|jarvis|javis|يا|جارفس|جارفيس|لو سمحت|ممكن)\b[\s,،.!]*)+")
 _END = re.compile(r"(?i)[\s,،]*(?:please|again|now|for me|sir|jarvis|لو سمحت|هلأ|هلا|الآن|جارفس|جارفيس)$")
@@ -90,7 +90,7 @@ def _open(name):
 
 
 _BEST_MOVE = re.compile(r"(?i)\b(?:best|next|good|right) move\b|\bwhat (?:should|do|can) i (?:play|move)(?: now| here| next)?$|(?:أفضل|افضل|أحسن|احسن) (?:نقلة|حركة|نقله|حركه)")
-_NOT_THIS = re.compile(r"(?i)\b(?:opening|gambit|against|versus|why|if|after|before|last game|career|business|valorant|minecraft|football|fc|fortnite|roblox|song|music)\b|\b[a-h][1-8]\b")
+_NOT_THIS = re.compile(r"(?i)\b(?:opening|gambit|against (?!(?:this|the|a) (?:chess )?bot)|versus|why|if|after (?!every|each)|before|last game|career|business|valorant|minecraft|football|fc|fortnite|roblox|song|music)\b|\b[a-h][1-8]\b")
 
 
 def _chess_now(t):
@@ -98,19 +98,42 @@ def _chess_now(t):
     if re.search(r"(?i)\bchess|\bposition\b|شطرنج", t):
         return True
     from core import moods
-    from tools import chess_tools
+    from tools import _browser_chess, chess_tools
     try:
-        return moods.active() == "chess" or time.time() - os.path.getmtime(chess_tools.GAME_FILE) < 3 * 3600
+        if moods.active() == "chess" or _browser_chess.on_screen():
+            return True
+    except Exception:
+        pass
+    try:
+        return time.time() - os.path.getmtime(chess_tools.GAME_FILE) < 3 * 3600
     except OSError:
         return False
 
 
+# "stay with me, keep looking at my screen", "give me the best move every move", "go with me step by step to beat this bot" (25 Dec: he said yes and did nothing)
+_COACH = re.compile(r"(?i)\b(?:stay|keep|continue|start|go on)\b.*\b(?:look|watch|help|coach)\w*\b.*\b(?:screen|game|board|chess|bot)\b|^(?:watch|coach) (?:me|my)\b.*\b(?:screen|game|board|chess|bot)\b|"
+                    r"\bmoves? (?:for |on |at |in |after )?(?:every|each)(?: single)? (?:move|turn|time)\b|\b(?:after|for|on) (?:every|each) (?:move|turn)\b|"
+                    r"\b(?:step by step|move by move|help|coach)\b.*\b(?:beat|against|win|defeat)\b.*\bbot\b|^(?:(?:let'?s|help me) )?beat (?:this|the) bot$|"
+                    r"^(?:i'?m|i am) (?:playing )?(?:white|black)(?: (?:against|vs) (?:this|the|a) bot)?$|(?:ضلك|خليك|ابق).*(?:الشاشة|شاشتي|اللعبة)")
+_COACH_STOP = re.compile(r"(?i)\bstop (?:watching|looking|coaching|helping|telling me)\b|(?:وقف|بطل) .*(?:مراقبة|تتفرج)")
+
+
+def _coach(args, result, lang):
+    if result.startswith("TELL HIM THIS"):
+        return result.split(": ", 1)[1] if lang != "ar" else None
+    if lang != "ar":
+        return result if result.endswith(".") else result + "."
+    return "وقفت مراقبة اللعبة." if args["action"] == "stop" else "تمام، بتابع لعبتك وبحكيلك أحسن نقلة بعد كل نقلة للبوت."
+
+
 def _no_position(args, result, lang):
-    """Said word for word, without the AI. None (a chess.com board was read): the brain tells it."""
-    if not result.startswith("TELL HIM THIS"):
+    """Said word for word, without the AI. None: the brain tells it."""
+    if result.startswith("chess.com game:"):
+        m = re.search(r"Best move for \w+: \S+ \((.+?)\)\. Evaluation: (.+)\.$", result)
+        return f"Play {m.group(1)}, sir. {m.group(2)[0].upper() + m.group(2)[1:]}." if m and lang != "ar" else None
+    if not result.startswith("TELL HIM THIS") or lang == "ar":
         return None
-    return ("ما عندي وضعية أعطيك نقلة إلها. ما في لعبة شغالة على لوحي، وما بقدر أقرأ اللعبة من متصفحك. بساعدك على لوحي، أو ضد بوت من chess.com أفتحه إلك، أو بأي لعبة بعد ما تخلص."
-            if lang == "ar" else result.split(": ", 1)[1])
+    return result.split(": ", 1)[1]
 
 
 def understand(text):
@@ -119,6 +142,16 @@ def understand(text):
     wish = builder.understand(text)
     if wish:                                     # "make me a game": straight to work
         return "make_project", {"wish": wish[1], "kind": wish[0]}, None
+    t = plain(text) if text and len(text) <= 90 else ""
+    if t and (_COACH.search(t) or _COACH_STOP.search(t) or _BEST_MOVE.search(t)) and not _NOT_THIS.search(t) and config.feature("chess") and _chess_now(t):
+        from tools import chess_site, chess_tools
+        if _COACH_STOP.search(t):
+            return ("chess_site_coach", {"action": "stop"}, _coach) if chess_site._watch["on"] else None
+        if _COACH.search(t):
+            colour = re.search(r"(?i)\b(?:i'?m|i am|as|playing) (white|black)\b", t)
+            return "chess_site_coach", {"action": "start", **({"color": colour.group(1).lower()} if colour else {})}, _coach
+        if chess_tools.no_position() or chess_tools.ON_SCREEN.search(t):
+            return "chess_explain", {}, _no_position
     from tools import chess_lessons
     lesson = chess_lessons.understand(text)
     if lesson:                                   # "teach me the danish gambit", "next line"
@@ -128,10 +161,6 @@ def understand(text):
     t = plain(text)
     if not t:
         return None
-    if _BEST_MOVE.search(t) and not _NOT_THIS.search(t):
-        from tools import chess_tools
-        if _chess_now(t) and chess_tools.no_position():
-            return "chess_explain", {}, _no_position
     if re.fullmatch(r"(?i)(?:what(?:'s| is)? the time|what time is it|tell me (?:the time|what time it is)|the time|كم الساعة|قديش الساعة|الساعة كم)(?: right)?", t):
         return "get_datetime", {}, _time
     if re.fullmatch(r"(?i)what(?:'s| is)? (?:the date|today'?s date|the date today|day is it|day is today|day is it today)|شو اليوم|ما تاريخ اليوم|كم التاريخ", t):

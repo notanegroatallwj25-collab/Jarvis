@@ -52,6 +52,7 @@ Free plans have limits per minute and per day, and the services change them. Wit
 - "Tidy up my Downloads folder" (you see a preview first, and it can be undone)
 - "Remind me in 10 minutes to stretch"
 - "Let's play chess" (on the live board you can premove, and draw arrows with the right mouse button)
+- "Give me the best move every move" while you play a **bot** on chess.com in Brave, Chrome or Edge (never in games against people)
 - "Teach me the Caro-Kann", "test me on the London System", "how do I play against the Danish Gambit"
 - "Open my Videos folder", "what fills my C drive?"
 

@@ -1,5 +1,5 @@
-"""Chess coach for games on chess.com in Jarvis's automation browser: reads the REAL board from the page
-(every piece is marked 'piece wp square-52'), so no guessing from a screenshot.
+"""Chess coach for games on chess.com: in Jarvis's automation browser he reads the REAL board from the page (every piece is marked
+'piece wp square-52'), in the user's own browser the address and the move list (tools\\_browser_chess.py). No guessing from a screenshot.
 
 Fair play (hard rule in code): only games against the computer, analysis, lessons and puzzles. Help during a game
 against a real person is cheating, breaks chess.com's rules and gets the account closed, so Jarvis refuses it."""
@@ -95,36 +95,49 @@ def _replay(moves):
         return None
 
 
-NOT_SEEN = ("I have no chess.com game in my own browser, and I cannot read a board in yours. I can help on my own live board, "
-            "against a chess.com bot that I start for you, or with any game after it is finished.")
+NOT_SEEN = ("I don't see a chess.com game, sir. Open the game against the bot in Brave, Chrome or Edge with its tab in front, and ask me again. "
+            "I read the move list there; I can't work out a position from a picture.")
 
 
 def _guard(url):
-    if "chess.com" not in (url or "") or not (HUMAN.search(url) or ALLOWED.search(url)):
-        raise ToolError(NOT_SEEN + " Say nothing about who he is playing: you do not know it.")
-    if HUMAN.search(url):
-        raise ToolError("This is not a game against the computer. I don't help during games against real people: "
-                        "that is cheating on chess.com and gets the account closed. After the game I can analyse it "
-                        "with you (chess_analyze with the moves), or we can play on my own live board.")
+    if re.search(r"(?i)chess\.com", url or "") and HUMAN.search(url):
+        raise ToolError("The chess.com page in front is an online game, not a game against the computer. I don't help during games against real people: "
+                        "that is cheating on chess.com and gets the account closed. When it is over, open its game review or analysis and ask me again.")
+    if not ALLOWED.search(url or ""):
+        raise ToolError(NOT_SEEN)
 
 
-def in_browser():
-    """Is a chess.com page with a board he may ask about (or a game against a person) in Jarvis's own browser?"""
-    from tools import browser
-    if not browser.is_open():
-        return False
+def now():
+    """(board, his colour or None = not known, squares of the last move) of the chess.com game: Jarvis's own browser window, or else the topmost one of his."""
+    from tools import browser, _browser_chess as E
+    if browser.is_open():
+        try:
+            url, data = _read()
+        except Exception:
+            url, data = "", None
+        if re.search(r"(?i)chess\.com", url) and data and data.get("pieces"):
+            _guard(url)
+            return board_from_page(data)
     try:
-        url, data = _read()
-    except Exception:
-        return False
-    return bool("chess.com" in url and (HUMAN.search(url) or ALLOWED.search(url)) and data and data.get("pieces"))
+        found = E.windows()
+    except Exception as e:
+        raise ToolError(f"I can't read your browser window right now, sir ({type(e).__name__}).")
+    if not found:
+        raise ToolError(NOT_SEEN)
+    hwnd, address = found[0]
+    _guard(address)
+    try:
+        board = E.game(hwnd)
+    except E.Unclear as e:
+        raise ToolError(str(e))
+    except Exception as e:
+        raise ToolError(f"I can't read the chess page right now, sir ({type(e).__name__}). Ask me again in a moment.")
+    last = [board.peek().from_square, board.peek().to_square] if board.move_stack else []
+    return board, None, last
 
 
 def _read():
-    from tools import browser
     from tools.browser import B, _page
-    if not browser.is_open():                       # 25 Dec: this opened an empty window, and then he spoke of 'a real person'
-        raise ToolError(NOT_SEEN + " Say nothing about who he is playing: you do not know it.")
 
     def go(b):
         page = _page(b)
@@ -156,100 +169,129 @@ def advice(board, user, seconds=1.2):
 
 
 @tool("chess_read_site_board",
-      "Read the chess board of the game the user plays on chess.com (against a BOT) in Jarvis's automation browser, "
-      "and give the best move for him. Use this for 'what should I play', 'what did he play' in a chess.com game. "
+      "Read the chess board of the game the user plays on chess.com (against a BOT) in his own browser or in Jarvis's, "
+      "and give the best move for him. Use this for 'look at my screen, what should I play', 'what did he play' in a chess.com game. "
       "Never use chess_move for a chess.com game (chess_move is only Jarvis's own live board).",
       {"seconds": {"type": "number", "description": "thinking time, default 1.5"}}, required=[])
 def chess_read_site_board(seconds=1.5):
     import chess.engine  # noqa: F401  (Limit)
     from tools import chess_tools as C
-    url, data = _read()
-    _guard(url)
-    board, user, last = board_from_page(data)
+    board, user, last = now()
     C.know(board)
-    you = "white" if user == chess.WHITE else "black"
     side = "White" if board.turn == chess.WHITE else "Black"
-    head = f"chess.com game: you are {you}. {side} to move. Position (FEN): {board.fen()}."
+    you = "" if user is None else f"you are {'white' if user == chess.WHITE else 'black'}. "
+    head = f"chess.com game: {you}{side} to move. Position (FEN): {board.fen()}."
     moved = _last_move_words(board, last)
     if moved:
         head += f" Last move: {moved}."
     if board.is_game_over():
         return head + C._over(board)
     best, score = advice(board, user, float(seconds or 1.5))
-    if board.turn != user:
+    if user is not None and board.turn != user:
         return head + f" It is the bot's turn, not yours: wait for its move. Evaluation: {score}."
     if not best:
         return head + " There is no legal move."
-    return (head + f" Best move for you: {board.san(best)} ({C.spoken(board, best)}). Evaluation: {score}.")
+    return (head + f" Best move for {'you' if user is not None else side}: {board.san(best)} ({C.spoken(board, best)}). Evaluation: {score}.")
 
 
 # ---------------------------------------------------------------- watch mode: he keeps looking and tells you
 _watch = {"on": False, "thread": None, "last_fen": "", "said": 0}
+SETTLED = 3.5            # seconds without a move: a bot has answered by then, so it is his turn
 
 
 def _watch_loop():
     from tools import chess_tools as C
     from core import voice
-    misses = 0
-    while _watch["on"]:
-        time.sleep(float(config.get("chess.watch_seconds", 1.5)))
+    misses, me, seen, since, told, warned, side = 0, _watch.get("me"), "", 0.0, "", False, ""
+    mine = _watch.get("run")
+    while _watch["on"] and _watch.get("run") == mine:
+        time.sleep(float(config.get("chess.watch_seconds", 1.0)))
         try:
-            url, data = _read()
-            _guard(url)
-            board, user, last = board_from_page(data)
+            board, user, last = now()
             misses = 0
         except ToolError as e:
+            if "no moves in its move list yet" in str(e):
+                continue                                   # the game has not begun
             misses += 1
-            if "not a game against the computer" in str(e) or "no chess.com game" in str(e) or misses > 40:
+            if "not a game against the computer" in str(e):
                 _watch["on"] = False
-                voice.say("I stopped watching the chess game, sir: " + str(e).split(":")[0] + ".", wait=False)
+                voice.say("I stopped watching, sir: this is an online game, not a game against the computer.", wait=False)
+                break
+            if misses == 8 and not warned:
+                warned = True
+                voice.say("I can't see the chess game any more, sir. Keep its tab in front.", wait=False)
+            if misses > 90:
+                _watch["on"] = False
+                voice.say("I stopped watching the chess game, sir. I can't see it.", wait=False)
                 break
             continue
         except Exception:
             misses += 1
-            if misses > 40:
+            if misses > 90:
                 _watch["on"] = False
                 break
             continue
+        if not _watch["on"] or _watch.get("run") != mine:
+            break
+        me = user if user is not None else _watch.get("me", me)
         key = board.board_fen() + ("w" if board.turn else "b")
-        if key == _watch["last_fen"]:
-            continue
-        _watch["last_fen"] = key
-        if board.is_game_over() or data.get("over"):
+        if key != seen:
+            if len(board.move_stack) < _watch.get("plies", 0) - 2 and user is None:
+                me = _watch["me"] = _watch["asked"]        # a new game: maybe the other colour
+            seen, since = key, time.time()
+            _watch["plies"] = len(board.move_stack)
+        if board.is_game_over():
             voice.say("The game is over, sir." + C._over(board), wait=False)
             _watch["on"] = False
             break
-        if board.turn != user:
-            continue                                   # the bot is thinking
-        time.sleep(0.4)                                # the move animation finishes
-        best, score = advice(board, user, 1.0)
-        if not best or not _watch["on"]:
+        if key == told:
+            continue
+        if me is None:
+            if time.time() - since < SETTLED:
+                continue
+            me = _watch["me"] = board.turn                 # the bot has had its time: the one to move is he
+            side = f"You play {'White' if me else 'Black'}. "   # said once: he can correct it ("I'm black")
+        if board.turn != me:
+            continue                                       # the bot is thinking
+        told = _watch["last_fen"] = key
+        C.know(board)
+        best, score = advice(board, me, 1.0)
+        if not best or not _watch["on"] or _watch.get("run") != mine:
             continue
         moved = _last_move_words(board, last)
-        line = (f"He played {moved}. " if moved else "") + f"I suggest {C.spoken(board, best)}."
-        voice.say(line, wait=False)
+        voice.say(side + (f"He played {moved}. " if moved else "") + f"I suggest {C.spoken(board, best)}.", wait=False, group="chess")
         _watch["said"] += 1
+        side = ""
 
 
 @tool("chess_site_coach",
-      "Start or stop watching the user's chess.com game against a BOT in Jarvis's automation browser: after every "
-      "bot move Jarvis says the move and suggests the best answer, until stopped or the game ends.",
-      {"action": {"type": "string", "enum": ["start", "stop"]}})
-def chess_site_coach(action="start"):
+      "Start or stop watching the user's chess.com game against a BOT (in his own browser or in Jarvis's): after every "
+      "bot move Jarvis says the move and suggests the best answer, until stopped or the game ends. For 'stay with me', 'keep looking at my game', 'tell me the best move every move'.",
+      {"action": {"type": "string", "enum": ["start", "stop"]},
+       "color": {"type": "string", "enum": ["white", "black"], "description": "the user's colour, only if he said it"}}, required=["action"])
+def chess_site_coach(action="start", color=""):
     if action == "stop":
         was = _watch["on"]
         _watch["on"] = False
         return "Stopped watching the chess game." if was else "I was not watching a chess game."
-    url, data = _read()
-    _guard(url)
-    board, user, _ = board_from_page(data)
+    asked = {"white": chess.WHITE, "black": chess.BLACK}.get((color or "").lower())
     if _watch["on"]:
+        if asked is not None:
+            _watch.update(me=asked, asked=asked)
+            return f"I am still watching the game. You are {color.lower()}."
         return "I am already watching the game."
-    _watch.update(on=True, last_fen="", said=0)
+    try:
+        _, user, _ = now()
+    except ToolError as e:
+        if "no moves in its move list yet" not in str(e):
+            return "TELL HIM THIS and name no move: " + str(e)
+        user = None                                        # the game has not begun: he may start watching already
+    _watch.update(on=True, last_fen="", said=0, me=user if user is not None else asked, asked=asked, plies=0, run=time.time())
     _watch["thread"] = threading.Thread(target=_watch_loop, daemon=True, name="chess-coach")
     _watch["thread"].start()
-    return (f"Watching the chess.com game (you are {'white' if user == chess.WHITE else 'black'}). After every move of "
-            "the bot I will say it and suggest your answer. Say 'stop watching the chess game' to end.")
+    me = _watch["me"]
+    return ("Watching your chess.com game" + ("" if me is None else f" (you are {'white' if me == chess.WHITE else 'black'})") + ". After every move of "
+            "the bot I tell you the best answer. Say 'stop watching the chess game' to end.")
 
 
 # ---------------------------------------------------------------- start a bot game on chess.com

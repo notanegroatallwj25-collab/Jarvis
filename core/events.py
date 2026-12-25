@@ -6,6 +6,7 @@ typed = queue.Queue()    # text you typed in the GUI
 gui_active = False       # True when the window is open
 gui_hide = None          # set by the window: hide the main window (keeps the orb and tray)
 task_text = ""           # the request being worked on
+looked_at = ""           # the request in which he last took a screenshot (chess: no positions guessed from it)
 gui_clicker = None       # set by the window: gui_clicker(screen_x, screen_y, right, double) -> True if it clicked
 gui_window = None        # set by the window: gui_window(action, page) -> result text (show / hide / a page)
 _subscribers = []

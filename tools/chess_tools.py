@@ -164,38 +164,41 @@ def know(board):
 
 
 def no_position():
-    """What he says when there is no running game to give a move for. '' while one is running.
-    (25 Dec: the last game was over, and the brain made up a move, and then a whole position.)"""
+    """True when Jarvis's own board has no running game to give a move for. (25 Dec: the last game was over, and the brain made up a move, and then a whole position.)"""
     board, g = _load()
-    if board is not None and (g.get("lesson") or not board.is_game_over()):
-        return ""
-    how = f"the last game is over: {_over(board).replace(' Game over: ', '').rstrip('.')}" if board is not None else "there is no game on it"
-    return (f"I have no position to give a move for, sir. On my board {how}. I can't read a game in your own browser. "
-            "I can help on my board, against a chess.com bot that I start for you, or with any game after it is finished.")
+    return board is None or (board.is_game_over() and not g.get("lesson"))
 
 
-def instead(tool_fn=None):
-    """For the tools that talk about 'this position': the chess.com board in his own browser, or the honest sentence. '' = use the live board."""
-    said = no_position()
-    if not said:
+def instead(screen=None):
+    """For the tools that talk about 'this position': the chess.com board in a browser, or the honest sentence. '' = use the live board.
+    screen: he means the game on his screen, not the live board."""
+    from core import events
+    if screen is None:
+        screen = bool(ON_SCREEN.search(events.task_text or ""))
+    if not no_position() and not screen:
         return ""
     from tools import chess_site
-    if chess_site.in_browser():
+    try:
         return chess_site.chess_read_site_board()
-    return "TELL HIM THIS and name no move: " + said
+    except ToolError as e:
+        if screen and not no_position() and str(e) == chess_site.NOT_SEEN:
+            return ""                                    # "my screen" is Jarvis's own board
+        return "TELL HIM THIS and name no move: " + str(e)
+
+
+ON_SCREEN = re.compile(r"(?i)\b(?:my|the|this) screen\b|\bbot\b|\bchess ?\.? ?com\b|شاشت|الشاشة|البوت")
 
 
 def _made_up(position):
     """A position (FEN) that the brain invented: he never wrote it, and no real board showed it."""
     from core import brain, events
-    text = (position or "").strip()
-    try:
-        fen = chess.Board(text).board_fen()
-    except ValueError:
-        return False                                 # moves, not a position: those are checked by the rules
-    asked = events.task_text or ""
+    text, asked = (position or "").strip(), events.task_text or ""
     if not asked:
         return False                                 # not asked by the brain
+    try:
+        fen = chess.Board(text).board_fen()
+    except ValueError:                               # moves: fine, unless they were guessed from a screenshot in this request
+        return bool(events.looked_at) and events.looked_at == asked and text not in asked
     wrote = asked + "\n" + "\n".join(str(m.get("content")) for m in brain.history if m.get("role") == "user")
     if fen in wrote or fen in _known or fen == chess.Board().board_fen():
         return False

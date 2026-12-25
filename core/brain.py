@@ -333,7 +333,8 @@ def _chess_block():
                     "when he says a move for this game). Hints: chess_hint. 'Why', 'what should I do here', 'explain': chess_explain. Talk only about these real moves.")
         elif board is not None and board.is_game_over() and time.time() - os.path.getmtime(C.GAME_FILE) < 4 * 3600:
             out += ("\nNO CHESS GAME IS RUNNING on the live board. Give a chess move only when a chess tool gave it in this request; never from a picture, "
-                    "from memory, or for a position you put together yourself.")
+                    "from memory, or for a position you put together yourself. For his game against a BOT on chess.com in his browser: chess_read_site_board (one move) "
+                    "or chess_site_coach (after every move). Never say that you are watching a game unless chess_site_coach said so.")
         out += C.last_game_note()
         if chess_site._watch.get("on"):
             out += ("\nCHESS.COM: you are watching his chess.com bot game; for it use chess_read_site_board, "

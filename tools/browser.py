@@ -72,6 +72,7 @@ class _Browser:
         self.ctx = pw.chromium.launch_persistent_context(
             PROFILE, channel=channel, headless=bool(config.get("browser.headless", False)),
             no_viewport=True, args=["--start-maximized", "--disable-blink-features=AutomationControlled"])
+        self.ctx.on("close", lambda *_: setattr(self, "ctx", None))          # he closed the window: is_open() must know
         self.page = self.ctx.pages[0] if self.ctx.pages else self.ctx.new_page()
 
     def run(self, fn, *args, timeout=60):
