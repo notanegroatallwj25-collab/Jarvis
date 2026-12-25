@@ -222,13 +222,20 @@ def is_stop(text):
     return bool(STOP_RE.match(n) or STOP_MISHEARD.match(n)) and len(n.split()) <= 5
 
 
+_WAKE_AGAIN = re.compile(r"(?i)^(hey|hi|ok|okay|yo|يا|هي|ها)?[\s,.!]*([^\s,.!?،؟]+)")
+
+
 def strip_wake(text):
     """'Jarvis, open YouTube' -> ('open YouTube', True)."""
     words = text.split()
     for i, w in enumerate(words[:3]):
         lw = normalize(w)
         if lw in WAKE or difflib.get_close_matches(lw, ["jarvis"], cutoff=0.75):
-            return " ".join(words[i + 1:]).lstrip(",.!? "), True
+            rest = " ".join(words[i + 1:]).lstrip(",.!?،؟ ")
+            m = _WAKE_AGAIN.match(rest)              # 'Hey Jarvis, hey Jarvis': he called twice (25 Dec: the second one was taken for the request)
+            if m and normalize(m.group(2)) in WAKE and (m.group(1) or not rest[m.end():].strip(",.!?،؟ ")):
+                return strip_wake(rest)
+            return rest, True
     return text, False
 
 

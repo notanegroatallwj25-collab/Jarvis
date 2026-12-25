@@ -545,6 +545,10 @@ def chess_lesson(action="start", opening="", mode="", level="", side="", line=""
       {"move": S("a move to explain, e.g. 'Nxe5' or 'knight takes e5'; 'last' = the last move that was played; empty = the whole position"),
        "position": S("optional FEN, PGN, or moves like '1. e4 e5 2. Nf3'")}, required=[])
 def chess_explain(move="", position=""):
+    if not position and not move:
+        other = C.instead()
+        if other:
+            return other
     if position:
         board, me = C._board_from(position), None
     else:

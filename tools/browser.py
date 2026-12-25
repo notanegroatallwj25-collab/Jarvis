@@ -87,6 +87,11 @@ class _Browser:
 _b = None
 
 
+def is_open():
+    """Is his own browser window open? (B().run would open a new one.)"""
+    return _b is not None and _b.ctx is not None
+
+
 def B():
     global _b
     if _b is None:

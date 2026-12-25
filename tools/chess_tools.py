@@ -155,6 +155,60 @@ def last_game_note(hours=3):
             "went, talk about this result. For his mistakes use chess_review; to practise them, chess_practice.")
 
 
+_known = []                          # positions read from a real board: the brain may ask about these again
+
+
+def know(board):
+    _known.append(board.board_fen())
+    del _known[:-60]
+
+
+def no_position():
+    """What he says when there is no running game to give a move for. '' while one is running.
+    (25 Dec: the last game was over, and the brain made up a move, and then a whole position.)"""
+    board, g = _load()
+    if board is not None and (g.get("lesson") or not board.is_game_over()):
+        return ""
+    how = f"the last game is over: {_over(board).replace(' Game over: ', '').rstrip('.')}" if board is not None else "there is no game on it"
+    return (f"I have no position to give a move for, sir. On my board {how}. I can't read a game in your own browser. "
+            "I can help on my board, against a chess.com bot that I start for you, or with any game after it is finished.")
+
+
+def instead(tool_fn=None):
+    """For the tools that talk about 'this position': the chess.com board in his own browser, or the honest sentence. '' = use the live board."""
+    said = no_position()
+    if not said:
+        return ""
+    from tools import chess_site
+    if chess_site.in_browser():
+        return chess_site.chess_read_site_board()
+    return "TELL HIM THIS and name no move: " + said
+
+
+def _made_up(position):
+    """A position (FEN) that the brain invented: he never wrote it, and no real board showed it."""
+    from core import brain, events
+    text = (position or "").strip()
+    try:
+        fen = chess.Board(text).board_fen()
+    except ValueError:
+        return False                                 # moves, not a position: those are checked by the rules
+    asked = events.task_text or ""
+    if not asked:
+        return False                                 # not asked by the brain
+    wrote = asked + "\n" + "\n".join(str(m.get("content")) for m in brain.history if m.get("role") == "user")
+    if fen in wrote or fen in _known or fen == chess.Board().board_fen():
+        return False
+    for b in (_load()[0], last_game()[0]):
+        while b is not None:
+            if b.board_fen() == fen:
+                return False
+            if not b.move_stack:
+                break
+            b.pop()
+    return True
+
+
 def _game():
     board, g = _load()
     if board is None:
@@ -573,6 +627,10 @@ def chess_status():
        "seconds": {"type": "number", "description": "thinking time, default 3"}},
       required=[])
 def chess_analyze(position="", seconds=3.0):
+    if not position:
+        other = instead()
+        if other:
+            return other
     board = _board_from(position) if position else _game()[0]
     return analyse_text(board, seconds)
 
@@ -597,6 +655,9 @@ def analyse_text(board, seconds=3.0):
 @tool("chess_hint", "Tell the user the best move for them in Jarvis's own chess game (only when they ask for a hint). "
       "The live board also shows it as an arrow.")
 def chess_hint():
+    other = instead()
+    if other:
+        return other
     board, g = _game()
     if g.get("lesson"):
         from tools import chess_lessons as T
@@ -734,6 +795,9 @@ def chess_show_board():
 
 def _board_from(text):
     text = text.strip()
+    if _made_up(text):
+        raise ToolError("That position is not from him or from a board I can read: a position guessed from a picture or from memory gives wrong moves. "
+                        "Name no move. Tell him to give you the moves or the FEN of the finished game, or to play on the live board.")
     try:
         return chess.Board(text)                              # a FEN
     except ValueError:

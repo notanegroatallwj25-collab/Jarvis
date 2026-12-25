@@ -95,15 +95,36 @@ def _replay(moves):
         return None
 
 
+NOT_SEEN = ("I have no chess.com game in my own browser, and I cannot read a board in yours. I can help on my own live board, "
+            "against a chess.com bot that I start for you, or with any game after it is finished.")
+
+
 def _guard(url):
-    if HUMAN.search(url or "") or not ALLOWED.search(url or ""):
+    if "chess.com" not in (url or "") or not (HUMAN.search(url) or ALLOWED.search(url)):
+        raise ToolError(NOT_SEEN + " Say nothing about who he is playing: you do not know it.")
+    if HUMAN.search(url):
         raise ToolError("This is not a game against the computer. I don't help during games against real people: "
                         "that is cheating on chess.com and gets the account closed. After the game I can analyse it "
                         "with you (chess_analyze with the moves), or we can play on my own live board.")
 
 
+def in_browser():
+    """Is a chess.com page with a board he may ask about (or a game against a person) in Jarvis's own browser?"""
+    from tools import browser
+    if not browser.is_open():
+        return False
+    try:
+        url, data = _read()
+    except Exception:
+        return False
+    return bool("chess.com" in url and (HUMAN.search(url) or ALLOWED.search(url)) and data and data.get("pieces"))
+
+
 def _read():
+    from tools import browser
     from tools.browser import B, _page
+    if not browser.is_open():                       # 25 Dec: this opened an empty window, and then he spoke of 'a real person'
+        raise ToolError(NOT_SEEN + " Say nothing about who he is playing: you do not know it.")
 
     def go(b):
         page = _page(b)
@@ -145,6 +166,7 @@ def chess_read_site_board(seconds=1.5):
     url, data = _read()
     _guard(url)
     board, user, last = board_from_page(data)
+    C.know(board)
     you = "white" if user == chess.WHITE else "black"
     side = "White" if board.turn == chess.WHITE else "Black"
     head = f"chess.com game: you are {you}. {side} to move. Position (FEN): {board.fen()}."
@@ -178,7 +200,7 @@ def _watch_loop():
             misses = 0
         except ToolError as e:
             misses += 1
-            if "not a game against the computer" in str(e) or misses > 40:
+            if "not a game against the computer" in str(e) or "no chess.com game" in str(e) or misses > 40:
                 _watch["on"] = False
                 voice.say("I stopped watching the chess game, sir: " + str(e).split(":")[0] + ".", wait=False)
                 break
