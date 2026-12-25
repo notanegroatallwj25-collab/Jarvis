@@ -1,0 +1,58 @@
+// Makes the scene, the materials and the Windows program. Menu in Unity: Jarvis > Build.
+using UnityEditor;
+using UnityEditor.Build.Reporting;
+using UnityEditor.SceneManagement;
+using UnityEngine;
+
+public static class JarvisBuild
+{
+    static void Material(string name, string shader, System.Action<Material> more = null)
+    {
+        string path = "Assets/Jarvis/Resources/" + name + ".mat";
+        if (AssetDatabase.LoadAssetAtPath<Material>(path) != null) return;
+        var m = new Material(Shader.Find(shader));
+        if (more != null) more(m);
+        AssetDatabase.CreateAsset(m, path);
+    }
+
+    [MenuItem("Jarvis/Build")]
+    public static void Menu() { Make(); }
+
+    public static void Build() { EditorApplication.Exit(Make() ? 0 : 3); }
+
+    static bool Make()
+    {
+        if (!AssetDatabase.IsValidFolder("Assets/Jarvis/Resources")) AssetDatabase.CreateFolder("Assets/Jarvis", "Resources");
+        Material("JarvisSolid", "Standard");
+        Material("JarvisGlow", "Standard", m => { m.EnableKeyword("_EMISSION"); m.globalIlluminationFlags = MaterialGlobalIlluminationFlags.RealtimeEmissive; m.SetColor("_EmissionColor", Color.white); });
+        Material("JarvisClear", "Standard", m =>
+        {
+            m.SetFloat("_Mode", 3f); m.SetInt("_SrcBlend", 1); m.SetInt("_DstBlend", 10); m.SetInt("_ZWrite", 0);
+            m.EnableKeyword("_ALPHAPREMULTIPLY_ON"); m.renderQueue = 3000;
+        });
+        Material("JarvisParticle", "Sprites/Default");
+        const string scene = "Assets/Main.unity";
+        if (AssetDatabase.LoadAssetAtPath<SceneAsset>(scene) == null || Application.isBatchMode)
+        {
+            var s = EditorSceneManager.NewScene(NewSceneSetup.DefaultGameObjects, NewSceneMode.Single);
+            var cam = Camera.main;
+            cam.clearFlags = CameraClearFlags.SolidColor;
+            cam.backgroundColor = new Color(0.02f, 0.03f, 0.09f);
+            RenderSettings.skybox = null;
+            RenderSettings.ambientMode = UnityEngine.Rendering.AmbientMode.Flat;
+            RenderSettings.ambientLight = new Color(0.3f, 0.33f, 0.42f);
+            new GameObject("Game").AddComponent<Game>();
+            EditorSceneManager.SaveScene(s, scene);
+        }
+        EditorBuildSettings.scenes = new[] { new EditorBuildSettingsScene(scene, true) };
+        var title = System.Environment.GetEnvironmentVariable("JARVIS_TITLE");
+        if (!string.IsNullOrEmpty(title)) PlayerSettings.productName = title;
+        PlayerSettings.companyName = "Jarvis Creations";
+        PlayerSettings.runInBackground = false;
+        PlayerSettings.resizableWindow = true;
+        PlayerSettings.fullScreenMode = FullScreenMode.FullScreenWindow;
+        var r = BuildPipeline.BuildPlayer(new[] { scene }, "Build/Game.exe", BuildTarget.StandaloneWindows64, BuildOptions.None);
+        Debug.Log("JARVIS_BUILD " + r.summary.result);
+        return r.summary.result == BuildResult.Succeeded;
+    }
+}

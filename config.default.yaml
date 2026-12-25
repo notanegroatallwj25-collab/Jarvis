@@ -1,0 +1,397 @@
+# These are the settings every new Jarvis starts with. Your own live in config.yaml (made at the first start):
+# change that file, not this one. Folders may use %USERPROFILE%, %OneDrive% and {jarvis} (the Jarvis folder).
+user_name: ""                     # empty = he asks in the setup window
+
+setup:
+  done: false                     # the setup window was finished (python jarvis.py --setup opens it again)
+
+# ---------------------------------------------------------------- parts you can switch off (pages, tools and reminders)
+features:
+  prayer: false                   # Islamic prayer times and reminders
+  football: false                 # live scores and your clubs
+  life: true                      # habits, goals, money and gym
+  chess: true                     # chess with Stockfish (downloaded the first time you play)
+  minecraft: false                # Jarvis joins your Minecraft world as a player (needs Node.js)
+
+# ---------------------------------------------------------------- hearing and speaking
+audio:
+  engine: whisper                 # whisper (recommended) or vosk (old, English only)
+  microphone: true                # false = no microphone: you type
+  mic_device: null                # null = Windows default microphone, or a device number
+  output_device: null             # null = Windows default speakers/headset
+  whisper_device: auto            # auto = GPU if it works, else CPU
+  whisper_model_gpu: large-v3-turbo   # best accuracy, English + Arabic, needs an NVIDIA card with about 4 GB
+  whisper_model_cpu: small        # used only if the GPU fails (multilingual, slower)
+  languages: [en, ar]             # he picks between these for every sentence
+  beam_size: 3
+  hint_words_ar: "جارفس، يوتيوب، جيميل، جوجل درايف، سبوتيفاي"
+  language_sure: 0.995          # below this, both English and Arabic readings are made
+  hint_words: Jarvis, YouTube, Spotify, Discord, Gmail, Google Drive, PowerPoint, Excel, Word, Paint, Notepad
+  end_silence: 1.0                # seconds of silence that end a sentence
+  min_threshold: 300              # lowest microphone loudness that counts as speech
+  vosk_model_path: '{jarvis}\model'
+  tts_engine: edge                # edge = free Microsoft neural voices (needs internet), sapi = Windows voice
+  tts_voice_en: en-US-AvaNeural   # English voice (list: python tests\voices.py). AvaMultilingual = same speaker, twice as slow
+  tts_voice_ar: ar-JO-SanaNeural   # Arabic voice
+  tts_rate: "+10%"   # speaking speed, e.g. "-10%" slower, "+20%" faster
+  tts_volume: 100                 # speech volume in percent (0-150)
+  listen_mode: wake_word   # always = hears every sentence (best for accents and plain "Jarvis ...");
+                                  # wake_word = only after "Hey Jarvis" (offline, less GPU/power), also during a
+                                  # conversation; push_to_talk = only while the key below is held
+  wake_threshold: 0.5             # how sure the wake word must be to switch the recognizer on (0-1)
+  wake_sound: true                # a short beep when he hears "Hey Jarvis"
+  push_to_talk_key: f9   # F1-F24, mouse4, mouse5 (side buttons), capslock, scrolllock, pause, rightctrl...
+  mic_hotkey: ""   # a key that turns the microphone on/off from anywhere (pause, f9...; empty = none)
+  personal_wake_word: false       # true = "Hey Jarvis" only in YOUR voice (Settings -> Train my wake word)
+  sapi_rate: 1
+
+conversation:
+  mode: wake   # open = he answers without his name during a conversation; wake = only "Jarvis ..."
+  window_seconds: 45              # how long a conversation stays open after his last answer
+  min_confidence: 0.45
+  min_confidence_while_speaking: 0.6   # speech heard while he talks needs this much (or his name), so noise and echo are ignored
+  min_words: 3
+  barge_in: voice                 # voice = he goes quiet when you start talking; words = only "stop" / "Jarvis" cut him off
+
+# ---------------------------------------------------------------- my life (money, gym, habits, goals)
+life:
+  currency: USD                   # shown after amounts (USD, EUR, ILS, JOD...)
+  monthly_budget: 0               # 0 = no budget; the briefing says how much is left
+
+# ---------------------------------------------------------------- privacy
+privacy:
+  mute_when_locked: false         # true = microphone off while the PC is locked, on again when you unlock
+  log_speech: true                # false = what you say is not written into logs\console-*.log
+
+# ---------------------------------------------------------------- window
+ui:
+  brand: ""                       # small words under the name in the window
+  style: mylifeos   # mylifeos (violet and teal) or classic
+  theme: dark                     # dark or light (applies when the window opens)
+  language: en                    # en or ar: menus and labels of the window
+
+# ---------------------------------------------------------------- personality
+style:
+  address: sir                    # what he calls you: sir, ma'am, or name (only your name)
+  personality: classic            # classic (confident, warm, a little witty), formal, friendly, calm
+  reply_length: normal            # short (one sentence), normal (1-3), detailed (up to 8)
+
+# ---------------------------------------------------------------- spoken notifications
+notifications:                    # which background notices he SAYS (all are still shown in the chat and the tray)
+  speak_reminders: true
+  speak_prayer: true
+  speak_briefing: true
+  speak_jobs: true                # background job finished
+  speak_minecraft: true
+  speak_system: true              # GPU hot, disk almost full
+  speak_football: true            # match reminders, kick-off, goals of your clubs
+  speak_watch: true               # website monitor: prices, news, page changes
+  quiet_hours: ""   # e.g. "23:00-07:00": only shown, not spoken, in these hours
+  always_speak: prayer            # kinds that are spoken even in quiet hours
+
+# ---------------------------------------------------------------- football
+football:
+  enabled: true
+  timezone: ""                    # empty = the time zone of this PC
+  favorites: []                   # say "Barcelona is my team", or: {name: Barcelona, id: "83", league: esp.1} (ESPN ids)
+  notifications: true             # false = no football notices at all
+  remind_before: [30, 15, 10, 0]  # minutes before kick-off (0 = at kick-off, with "would you like to watch?")
+  notify_big_matches: true        # also big matches without your clubs (Clasico, Manchester derby, World Cup...)
+  goal_alerts: true               # goals and the final score of your clubs' matches
+  poll_minutes: 10                # normal check; every minute only while a followed match is live or about to start
+  watch:                          # OFFICIAL services by competition. Rights depend on the country and season:
+                                  # check what you subscribe to and edit. No pirate streams, ever.
+    esp.1: [{name: beIN SPORTS CONNECT, url: "https://connect.bein.com/"}]
+    uefa.champions: [{name: beIN SPORTS CONNECT, url: "https://connect.bein.com/"}]
+    eng.1: [{name: beIN SPORTS CONNECT, url: "https://connect.bein.com/"}]
+    usa.1: [{name: Apple TV (MLS), url: "https://tv.apple.com/"}]
+    concacaf.leagues.cup: [{name: Apple TV (MLS), url: "https://tv.apple.com/"}]
+    fifa.world: [{name: FIFA (official broadcasters), url: "https://www.fifa.com/"}]
+
+# ---------------------------------------------------------------- secretary
+secretary:
+  city: ""   # for the weather in the daily briefing (Open-Meteo, free)
+
+# ---------------------------------------------------------------- morning briefing
+briefing:
+  enabled: false
+  time: "08:00"                   # when he says it (24-hour clock)
+  days: every day                 # every day, weekdays, weekends, or names: monday, wednesday, friday
+  catch_up_hours: 3               # PC was off at that time: he still gives it if Jarvis starts within this many hours
+
+# ---------------------------------------------------------------- prayer times
+prayer:
+  enabled: true
+  city: ""                        # set in the setup window, or say "my city is Cairo"
+  latitude: null
+  longitude: null
+  timezone: ""                    # filled in with the city; daylight saving changes come from the time zone data
+  method: mwl                     # jordan, egypt, mwl, makkah, karachi, isna
+  asr: standard                   # standard (Shafi'i, Maliki, Hanbali) or hanafi
+  time_format: 24                 # 24 or 12
+  notify_15: true   # "It's 15 minutes until ..."
+  notify_10: true   # "... starts in 10 minutes. Get ready to pray."
+  notify_prayers: fajr, dhuhr, asr, maghrib, isha   # which prayers get reminders
+  remind_previous: fajr, dhuhr, asr, maghrib, isha   # 15 minutes before these: "pray the previous prayer now", unless it is marked prayed
+  spoken: true   # say the reminders in Jarvis's voice
+  sound: true                     # a soft chime before the words
+  notify_when_paused: false       # true = prayer reminders still come when background activity is paused
+  missed_note_minutes: 60         # Jarvis was off at the reminder time: within this many minutes he says the time began
+
+# ---------------------------------------------------------------- folder organizer and file search
+organizer:
+  backup_copies: false            # true = copy every file to data\organizer\backup before moving it (uses disk space).
+                                  # Not needed for safety: moves are journaled and Undo puts everything back.
+  old_days: 365                   # files untouched this long are listed as "old" in the preview (never moved away)
+  min_score: 0.45                 # how closely a file name must match a search by meaning alone (0-1)
+  search_max_files: 40000         # most files looked at in one search
+
+# ---------------------------------------------------------------- brains
+models:
+  providers:
+    gemini:
+      url: https://generativelanguage.googleapis.com/v1beta/openai/chat/completions
+      key_env: GEMINI_API_KEY
+      reasoning_effort: low
+    ollama:
+      url: http://localhost:11434/v1/chat/completions
+      key: ollama
+    # Paid services: used FIRST when you put in a key (you pay them for what you use). No key = never used.
+    anthropic:                    # Claude: platform.claude.com -> API keys
+      url: https://api.anthropic.com/v1/chat/completions
+      key_env: ANTHROPIC_API_KEY
+      list_incomplete: true
+      extra: { claude-opus-5-6: { max_tokens: 16000 }, claude-sonnet-5-6: { max_tokens: 16000 }, claude-haiku-5-5: { max_tokens: 8000 } }
+    openai:                       # platform.openai.com -> API keys
+      url: https://api.openai.com/v1/chat/completions
+      key_env: OPENAI_API_KEY
+      list_incomplete: true
+      reasoning_effort: { gpt-6-luna: none }     # OpenAI allows tools with this model only without reasoning
+    # Free backup providers: each one is used only when its key is in .env (empty key = skipped).
+    groq:                         # very fast, free: console.groq.com -> API Keys
+      url: https://api.groq.com/openai/v1/chat/completions
+      key_env: GROQ_API_KEY
+      max_tools: 18               # free plan: about 8,000 tokens a minute, so only the tools this request needs
+      compact: true               # and a shorter history
+      reasoning_effort: { openai/gpt-oss-120b: low, openai/gpt-oss-20b: low }
+    openrouter:                   # free ":free" models (about 50 a day): openrouter.ai -> Keys
+      url: https://openrouter.ai/api/v1/chat/completions
+      key_env: OPENROUTER_API_KEY
+    nvidia:                       # free NVIDIA NIM API: build.nvidia.com -> Get API Key (used only if the key is set)
+      url: https://integrate.api.nvidia.com/v1/chat/completions
+      key_env: NVIDIA_API_KEY
+      public_list: true           # its model list opens without a key, so the list alone does not prove the key works
+      max_tools: 32               # only the tools this request needs
+      extra:                      # sent with every request to that model
+        nvidia/nemotron-3.5-lightning-30b-a3b: { max_tokens: 4096, chat_template_kwargs: { enable_thinking: false } }   # quick talk
+        nvidia/nemotron-3.5-super-vl-120b-a12b: { max_tokens: 4096, chat_template_kwargs: { enable_thinking: false } }  # can see
+        nvidia/nemotron-3-ultra-550b-a55b: { max_tokens: 8192, chat_template_kwargs: { enable_thinking: true } }        # hard tasks
+    github:                       # RETIRED by GitHub (July 2026): answers only "OK" - not in the order
+      url: https://models.github.ai/inference/chat/completions
+      models_url: https://models.github.ai/catalog/models
+      key_env: GITHUB_MODELS_TOKEN
+      prefer: [openai/gpt-5, openai/gpt-4.1, deepseek/deepseek-v3, meta/llama-4, xai/grok-3]
+      max_tools: 32
+      compact: true
+    zai:                          # Z.ai (GLM) free Flash models: z.ai -> API Keys (international, email sign-up)
+      url: https://api.z.ai/api/paas/v4/chat/completions
+      key_env: ZAI_API_KEY
+      list_incomplete: true       # its model list leaves out the free Flash models, which work
+      max_tools: 32
+      compact: true
+    cerebras:                     # needs payment now: cloud.cerebras.ai -> API Keys
+      url: https://api.cerebras.ai/v1/chat/completions
+      key_env: CEREBRAS_API_KEY
+      prefer: [gpt-oss-120b, qwen-3, llama]
+      max_tools: 24
+      compact: true
+    sambanova:                    # NOT free any more (asks for a payment method) - not in the order below
+      url: https://api.sambanova.ai/v1/chat/completions
+      key_env: SAMBANOVA_API_KEY
+      prefer: [gpt-oss, Llama-4, DeepSeek-V3, Qwen3, Llama-3.3]
+      max_tools: 20
+      compact: true
+    huggingface:                  # chat needs a card on file (402) - not used for chat; HF_TOKEN is for the online apps
+      url: https://router.huggingface.co/v1/chat/completions
+      key_env: HF_TOKEN
+      prefer: [gpt-oss-120b, Qwen3, Llama-3.3]
+      compact: true
+    cohere:                       # free trial key (limited calls a month): dashboard.cohere.com -> API Keys
+      url: https://api.cohere.ai/compatibility/v1/chat/completions
+      key_env: COHERE_API_KEY
+      max_tools: 24
+      compact: true
+    cloudflare:                   # free daily allowance: dash.cloudflare.com -> AI -> Workers AI (token + account id)
+      url: https://api.cloudflare.com/client/v4/accounts/{CLOUDFLARE_ACCOUNT_ID}/ai/v1/chat/completions
+      key_env: CLOUDFLARE_API_TOKEN
+      needs_env: [CLOUDFLARE_ACCOUNT_ID]
+      max_tools: 16
+      compact: true
+    mistral:                      # NOT free for the API since late Nov 2026 (error 2314) - not in the order
+      url: https://api.mistral.ai/v1/chat/completions
+      key_env: MISTRAL_API_KEY
+  vision:                         # models that can see pictures (every Gemini model can); the others never get images
+  - nvidia:nvidia/nemotron-3.5-super-vl-120b-a12b
+  - anthropic:claude-opus-5-6
+  - anthropic:claude-sonnet-5-6
+  - anthropic:claude-haiku-5-5
+  - openai:gpt-6.3-astra
+  - openai:gpt-6.2-sol
+  - openai:gpt-6-luna
+  tiers:
+    fast:                         # chat and quick commands
+    - anthropic:claude-haiku-5-5  # (paid: only with your own key)
+    - openai:gpt-6-luna
+    - gemini:gemini-3.5-flash-lite
+    - gemini:gemini-flash-lite-latest
+    - gemini:gemini-3.1-flash-lite
+    - gemini:gemma-4-26b-a4b-it   # separate free quota, used when the others are rate-limited
+    - gemini:gemma-4-31b-it
+    - nvidia:nvidia/nemotron-3.5-super-vl-120b-a12b   # sees the screen, so that still works when Gemini is used up
+    - groq:openai/gpt-oss-120b    # backups when Gemini is used up (only if the key is in .env);
+    - groq:qwen/qwen3.8-27b       # each Groq model has its own free limit
+    - groq:openai/gpt-oss-20b
+    - zai:glm-4.7-flash           # free Z.ai models, only if ZAI_API_KEY is set
+    - nvidia:nvidia/nemotron-3.5-lightning-30b-a3b    # small and quick
+    - cerebras:auto               # every backup is used only if its key is in .env
+    - cloudflare:@cf/openai/gpt-oss-120b          # Cloudflare: tested 1.3-2.7 s with tools; one shared free daily pool
+    - cloudflare:@cf/mistralai/mistral-small-3.1-24b-instruct
+    - cloudflare:@cf/meta/llama-4-scout-17b-16e-instruct
+    - cloudflare:@cf/zai-org/glm-4.7-flash
+    - cloudflare:@cf/meta/llama-3.3-70b-instruct-fp8-fast
+    - cloudflare:@cf/qwen/qwen3.8-27b
+    - openrouter:auto-free        # = the best free models OpenRouter offers today, picked automatically
+    - zai:glm-4.5-flash           # free but slower (about 14 s)
+    - cohere:command-a-03-2025    # works but slow (about 25 s): last resort only
+    smart:                        # planning, research, coding, documents, hard tasks (slower, daily quota)
+    - anthropic:claude-opus-5-6   # (paid: only with your own key)
+    - anthropic:claude-sonnet-5-6
+    - openai:gpt-6.3-astra
+    - openai:gpt-6.2-sol
+    - gemini:gemini-4-helium      # each Gemini model has its OWN free daily allowance (about 20 a day),
+    - gemini:gemini-helium        # so more models = more smart answers per day. Gemini Pro is not free (limit 0).
+    - gemini:gemini-4-hydrogen
+    - gemini:gemini-3.8-flash
+    - gemini:gemini-3.7-flash
+    - gemini:gemini-3.6-flash
+    - gemini:gemini-3.5-flash
+    - nvidia:nvidia/nemotron-3-ultra-550b-a55b        # NVIDIA's strongest, straight from NVIDIA (thinks first)
+    - openrouter:nvidia/nemotron-3-ultra-550b-a55b:free
+    - groq:openai/gpt-oss-120b
+    - zai:glm-4.7-flash
+    - cloudflare:@cf/openai/gpt-oss-120b
+    - cloudflare:@cf/qwen/qwen3.8-27b
+    - nvidia:nvidia/nemotron-3.5-super-vl-120b-a12b   # asked first (after Gemini) when there is a picture
+    - cerebras:auto
+    - openrouter:auto-free
+    local: []                     # e.g. [ollama:qwen3:8b]: a brain on this PC, used when nothing online answers
+  timeouts:                       # seconds to wait for a model before trying the next one
+    fast: 15
+    smart: 25
+    local: 60
+  daily_limits:                   # free requests a day, measured 2026-12-21 (a newer number the service reports wins)
+    gemini:gemini-3.5-flash-lite: 500
+    gemini:gemini-3.5-flash: 20
+    gemini:gemini-3.6-flash: 20
+    gemini:gemini-helium: 20
+    gemini:gemini-4-helium: 20
+    gemini:gemini-4-hydrogen: 20
+  cooldown_minutes: 10            # a model that failed without a reason is rested this long
+  hedge_after_seconds: 1.5        # fast brain silent this long -> also ask the next fast model, first answer wins
+  hedge_smart_seconds: 4          # strong brain silent this long -> also the next strong one, then a quick one (0 = off)
+  embed: nomic-embed-text
+  ollama_url: http://localhost:11434
+
+router:
+  default_tier: fast              # fast = route automatically, smart = always use the strongest brain
+  long_request_words: 30
+  smart_until: "" # very smart until then ("2027-01-01 23:59"): all but quick commands go to the strongest brains
+
+agent:
+  max_tools: 56                   # tools offered per request, the best fitting ones (0 = all: slower, and weak brains get confused)
+  max_steps: 40
+  max_failures: 3                 # after this many failed attempts he stops and asks you
+  final_check: true               # before saying "done": checks every part of the request and the plan were done
+
+memory:
+  save_conversations: true
+  context_messages: 12
+  auto_learn: true                # save clear statements about yourself ("I like gaming laptops") without asking
+  min_score: 0.27                 # how related a memory must be to be used (0-1); higher = stricter
+  embed_model: sentence-transformers/paraphrase-multilingual-MiniLM-L12-v2   # offline, English + Arabic, about 220 MB
+
+monitor:
+  gpu_temp_alert_c: 85
+  disk_alert_gb: 10
+
+debug:
+  print_heard: true
+
+# ---------------------------------------------------------------- safety
+# Change a tool's risk level: SAFE, CONFIRM or DANGEROUS. Built-in tools can only be made stricter.
+# MCP and plugin tools can be set to any level.
+risk_overrides: {}
+
+allowed_folders:
+- '%USERPROFILE%\Desktop'
+- '%USERPROFILE%\Documents'
+- '%USERPROFILE%\Downloads'
+- '%USERPROFILE%\Videos'
+- '%USERPROFILE%\Pictures'
+- '%USERPROFILE%\Music'
+- '%OneDrive%\Desktop'
+- '%OneDrive%\Documents'
+- '%OneDrive%\Pictures'
+- '{jarvis}\data'
+- '{jarvis}\workspace'
+
+# ---------------------------------------------------------------- integrations and extensions
+phone:                            # control page for the phone on the home Wi-Fi: http://<PC address>:8765
+  enabled: false                  # PIN = JARVIS_PHONE_PIN in .env (made on first start)
+  port: 8765
+  push:                           # notices on the phone even when the page is closed (ntfy app, free)
+    enabled: false                # ntfy.sh is a public server: only short notices go there
+    kinds: [watch, system, reminders, prayer, football]   # which notices also go to the phone
+    server: https://ntfy.sh
+
+# ---------------------------------------------------------------- backups and the daily self-test
+backup:
+  enabled: true                   # a checked zip of your data and settings (not the browser logins, not caches)
+  every_hours: 24
+  keep: 14                        # automatic + manual backups kept (older Jarvis backup zips are removed)
+  folder: ""                      # empty = data\backups; another drive or a synced folder protects against disk loss
+health:
+  enabled: true                   # daily self-test; you are told only when something is wrong
+  time: "10:00"
+
+# ---------------------------------------------------------------- website monitor
+watch:
+  enabled: true                   # checks in the background (the pause switch stops it too)
+  max_rules: 40
+  min_change: 0.03                # a page counts as changed when 3% of its lines are new (keywords: any line)
+  news_language: en               # Google News language and region for news topics
+  news_region: US
+  alert_on_first: false           # text watch: also tell me if the words are already there at the start
+
+browser:
+  channel: msedge                 # msedge or chrome (installed browser, no extra download)
+  headless: false
+
+google:
+  credentials_file: '{jarvis}\data\google_credentials.json'
+
+mcp_servers: []
+# Example:
+# - name: everything
+#   command: npx
+#   args: ["-y", "@modelcontextprotocol/server-everything"]
+#   default_risk: CONFIRM
+#   risk: { echo: SAFE }
+
+permissions:
+  ask: all                        # all = ask before he uses mouse, keyboard, files...; important = only before sending, posting, buying, deleting, PowerShell...
+  conversation_groups: [screen]   # a "yes" for these lasts until the conversation ends (window closes, standby,
+                                  # stop or quit). Remove "screen" to be asked again for every task.
+
+freefall:
+  enabled: true                   # Freefall does screen jobs of several steps by itself (switch: Tools & Plugins page)

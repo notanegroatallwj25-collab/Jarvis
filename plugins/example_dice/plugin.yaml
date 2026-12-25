@@ -1,0 +1,4 @@
+name: Dice and coin
+description: Example plugin. Rolls dice and flips coins. Copy this folder to make your own plugin.
+version: "1.0"
+tools: tools.py

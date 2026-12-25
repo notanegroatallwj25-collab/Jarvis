@@ -1,0 +1,285 @@
+// Helpers from Jarvis: materials, particles, sounds and text that work in a finished build. The game is in Game.cs.
+using System.Collections.Generic;
+using UnityEngine;
+
+public static class J
+{
+    static AudioSource voice;
+    static readonly Dictionary<string, AudioClip> clips = new Dictionary<string, AudioClip>();
+    public static bool Muted;
+
+    /// A material in any colour. glow above 0 makes it shine, transparent uses the alpha of the colour.
+    public static Material Mat(Color color, float glow = 0f, bool transparent = false)
+    {
+        var m = new Material(Resources.Load<Material>(transparent ? "JarvisClear" : glow > 0f ? "JarvisGlow" : "JarvisSolid"));
+        m.color = color;
+        if (glow > 0f && !transparent) m.SetColor("_EmissionColor", color * glow);
+        return m;
+    }
+
+    /// A shape with a colour (it brings its collider).
+    public static GameObject Shape(PrimitiveType type, Vector3 position, Vector3 scale, Color color, float glow = 0f, Transform parent = null)
+    {
+        var g = GameObject.CreatePrimitive(type);
+        if (parent != null) g.transform.SetParent(parent, false);
+        g.transform.localPosition = position;
+        g.transform.localScale = scale;
+        g.GetComponent<Renderer>().material = Mat(color, glow);
+        return g;
+    }
+
+    static GameObject Body(string name, Vector3 position)
+    {
+        var g = new GameObject(name);
+        g.transform.position = position;
+        return g;
+    }
+
+    static void Part(GameObject g, PrimitiveType type, float x, float y, float z, float w, float h, float d, Color c, float glow = 0f, float turnX = 0f, float turnY = 0f, float turnZ = 0f)
+    {
+        var p = Shape(type, new Vector3(x, y, z), new Vector3(w, h, d), c, glow, g.transform);
+        p.transform.localRotation = Quaternion.Euler(turnX, turnY, turnZ);
+        Object.Destroy(p.GetComponent<Collider>());
+    }
+
+    static GameObject Solid(GameObject g, Vector3 size) { var b = g.AddComponent<BoxCollider>(); b.size = size; b.isTrigger = true; return g; }
+
+    /// A space ship, about 2 wide and 2 long. Its nose points to +z.
+    public static GameObject Ship(Vector3 position, Color color, Color light)
+    {
+        var g = Body("Ship", position); var dark = color * 0.45f; dark.a = 1f;
+        Part(g, PrimitiveType.Capsule, 0, 0, 0.1f, 0.5f, 1f, 0.42f, color, 0, 90);
+        Part(g, PrimitiveType.Sphere, 0, 0.16f, 0.35f, 0.32f, 0.3f, 0.7f, light, 0.8f);
+        Part(g, PrimitiveType.Cube, 0.6f, -0.04f, -0.3f, 0.95f, 0.07f, 0.55f, color, 0, 0, 28);
+        Part(g, PrimitiveType.Cube, -0.6f, -0.04f, -0.3f, 0.95f, 0.07f, 0.55f, color, 0, 0, -28);
+        Part(g, PrimitiveType.Cube, 1f, 0, -0.45f, 0.08f, 0.12f, 0.8f, light, 1.2f);
+        Part(g, PrimitiveType.Cube, -1f, 0, -0.45f, 0.08f, 0.12f, 0.8f, light, 1.2f);
+        Part(g, PrimitiveType.Cube, 0, 0.3f, -0.65f, 0.06f, 0.5f, 0.4f, dark, 0, -25);
+        Part(g, PrimitiveType.Cylinder, 0.22f, 0, -0.85f, 0.26f, 0.16f, 0.26f, dark, 0, 90);
+        Part(g, PrimitiveType.Cylinder, -0.22f, 0, -0.85f, 0.26f, 0.16f, 0.26f, dark, 0, 90);
+        Part(g, PrimitiveType.Sphere, 0.22f, 0, -1.03f, 0.2f, 0.2f, 0.3f, light, 2.5f);
+        Part(g, PrimitiveType.Sphere, -0.22f, 0, -1.03f, 0.2f, 0.2f, 0.3f, light, 2.5f);
+        return Solid(g, new Vector3(1.8f, 0.6f, 1.9f));
+    }
+
+    /// A round enemy, about 2 wide, flat like a plate.
+    public static GameObject Saucer(Vector3 position, Color color, Color light)
+    {
+        var g = Body("Saucer", position); var dark = color * 0.5f; dark.a = 1f;
+        Part(g, PrimitiveType.Sphere, 0, 0, 0, 1.9f, 0.4f, 1.9f, color);
+        Part(g, PrimitiveType.Cylinder, 0, -0.02f, 0, 2f, 0.05f, 2f, dark);
+        Part(g, PrimitiveType.Sphere, 0, 0.2f, 0, 0.85f, 0.7f, 0.85f, light, 0.7f);
+        for (int i = 0; i < 6; i++) { float a = i * Mathf.PI / 3f; Part(g, PrimitiveType.Sphere, Mathf.Cos(a) * 0.82f, 0.08f, Mathf.Sin(a) * 0.82f, 0.17f, 0.17f, 0.17f, light, 2.5f); }
+        return Solid(g, new Vector3(1.8f, 0.7f, 1.8f));
+    }
+
+    /// A rock or asteroid.
+    public static GameObject Rock(Vector3 position, float size, Color color)
+    {
+        var g = Body("Rock", position);
+        for (int i = 0; i < 6; i++)
+        {
+            var v = Random.onUnitSphere * 0.22f; float s = Random.Range(0.55f, 0.8f); var c = color * Random.Range(0.6f, 1.1f); c.a = 1f;
+            Part(g, PrimitiveType.Sphere, v.x, v.y, v.z, s, s * Random.Range(0.55f, 0.8f), s * 0.9f, c, 0, Random.Range(0, 360), Random.Range(0, 360), Random.Range(0, 360));
+        }
+        Solid(g, Vector3.one);
+        g.transform.localScale = Vector3.one * size;
+        return g;
+    }
+
+    /// A car, about 1.6 wide and 3.2 long, standing on y = 0 of its position. It drives to +z.
+    public static GameObject Car(Vector3 position, Color color)
+    {
+        var g = Body("Car", position); var black = new Color(0.06f, 0.06f, 0.08f);
+        Part(g, PrimitiveType.Cube, 0, 0.5f, 0, 1.6f, 0.45f, 3.2f, color);
+        Part(g, PrimitiveType.Cube, 0, 0.9f, -0.2f, 1.3f, 0.45f, 1.6f, new Color(0.1f, 0.16f, 0.25f));
+        Part(g, PrimitiveType.Cube, 0, 1.15f, -0.2f, 1.2f, 0.07f, 1.4f, color);
+        for (int i = 0; i < 4; i++) Part(g, PrimitiveType.Cylinder, i % 2 == 0 ? 0.8f : -0.8f, 0.33f, i < 2 ? 1f : -1f, 0.66f, 0.13f, 0.66f, black, 0, 0, 0, 90);
+        for (int i = -1; i < 2; i += 2) { Part(g, PrimitiveType.Cube, i * 0.55f, 0.55f, 1.6f, 0.32f, 0.14f, 0.06f, new Color(1f, 0.95f, 0.7f), 2f); Part(g, PrimitiveType.Cube, i * 0.55f, 0.55f, -1.6f, 0.32f, 0.12f, 0.06f, Color.red, 2f); }
+        var b = g.AddComponent<BoxCollider>(); b.center = new Vector3(0, 0.6f, 0); b.size = new Vector3(1.5f, 1f, 3.1f); b.isTrigger = true;
+        return g;
+    }
+
+    /// Small far stars all around, one object. They stay around the camera; drift moves them (for flying).
+    public static ParticleSystem Stars(int count = 600, Vector3? drift = null)
+    {
+        var g = new GameObject("Stars");
+        g.SetActive(false);
+        var follow = Camera.main;
+        if (follow != null) { g.transform.SetParent(follow.transform, false); g.transform.localPosition = new Vector3(0, 0, 90f); }
+        var p = g.AddComponent<ParticleSystem>();
+        var main = p.main;
+        main.loop = true; main.prewarm = true; main.duration = 20f; main.startLifetime = 20f; main.startSpeed = 0f; main.maxParticles = count;
+        main.startSize = new ParticleSystem.MinMaxCurve(0.12f, 0.5f);
+        main.startColor = new ParticleSystem.MinMaxGradient(new Color(0.55f, 0.65f, 1f, 0.9f), Color.white);
+        main.simulationSpace = ParticleSystemSimulationSpace.Local;
+        var e = p.emission; e.rateOverTime = count / 20f;
+        var s = p.shape; s.shapeType = ParticleSystemShapeType.Box; s.scale = new Vector3(260f, 160f, 60f);
+        if (drift.HasValue)
+        {
+            var v = p.velocityOverLifetime; v.enabled = true; v.space = ParticleSystemSimulationSpace.World;
+            v.x = drift.Value.x; v.y = drift.Value.y; v.z = drift.Value.z;
+        }
+        g.GetComponent<ParticleSystemRenderer>().material = Resources.Load<Material>("JarvisParticle");
+        g.SetActive(true);
+        return p;
+    }
+
+    /// A dark floor with shining lines on the height y.
+    public static GameObject Grid(float y, float size, float step, Color line)
+    {
+        var g = Body("Grid", new Vector3(0, y, 0));
+        Part(g, PrimitiveType.Cube, 0, -0.1f, 0, size, 0.1f, size, new Color(0.01f, 0.012f, 0.035f));
+        float strong = Mathf.Max(line.r, line.g, line.b, 0.01f);
+        if (strong < 0.6f) line *= 0.6f / strong;                 // lines nobody can see are no lines
+        line.a = 1f;
+        int n = Mathf.Min(60, (int)(size / Mathf.Max(0.5f, step)));
+        for (int i = 0; i <= n; i++)
+        {
+            float at = -size / 2f + size * i / n;
+            Part(g, PrimitiveType.Cube, at, -0.03f, 0, 0.06f, 0.04f, size, line, 0.8f);
+            Part(g, PrimitiveType.Cube, 0, -0.03f, at, size, 0.04f, 0.06f, line, 0.8f);
+        }
+        return g;
+    }
+
+    /// An explosion of small particles.
+    public static void Burst(Vector3 position, Color color, int count = 24, float speed = 6f, float size = 0.25f)
+    {
+        var g = new GameObject("Burst");
+        g.SetActive(false);
+        g.transform.position = position;
+        var p = g.AddComponent<ParticleSystem>();
+        var main = p.main;
+        main.loop = false; main.playOnAwake = true; main.duration = 0.5f;
+        main.startLifetime = new ParticleSystem.MinMaxCurve(0.3f, 0.8f);
+        main.startSpeed = new ParticleSystem.MinMaxCurve(speed * 0.3f, speed);
+        main.startSize = new ParticleSystem.MinMaxCurve(size * 0.4f, size);
+        main.startColor = color;
+        var e = p.emission;
+        e.rateOverTime = 0f;
+        e.SetBursts(new[] { new ParticleSystem.Burst(0f, (short)count) });
+        var s = p.shape;
+        s.shapeType = ParticleSystemShapeType.Sphere; s.radius = 0.1f;
+        g.GetComponent<ParticleSystemRenderer>().material = Resources.Load<Material>("JarvisParticle");
+        g.SetActive(true);
+        Object.Destroy(g, 1.6f);
+    }
+
+    /// A shining tail behind something that moves.
+    public static void Trail(GameObject moving, Color color, float width = 0.3f, float seconds = 0.4f)
+    {
+        var t = moving.GetComponent<TrailRenderer>();
+        if (t == null) t = moving.AddComponent<TrailRenderer>();
+        t.material = Resources.Load<Material>("JarvisParticle");
+        t.time = seconds; t.startWidth = width; t.endWidth = 0f; t.minVertexDistance = 0.05f;
+        t.startColor = color; t.endColor = new Color(color.r, color.g, color.b, 0f);
+        t.shadowCastingMode = UnityEngine.Rendering.ShadowCastingMode.Off;
+    }
+
+    /// A short sound. slide changes the pitch while it plays (-1 falls, 1 rises), noise = hiss or explosion.
+    public static void Beep(float frequency = 440f, float seconds = 0.12f, float volume = 0.25f, float slide = 0f, bool noise = false)
+    {
+        if (Muted) return;
+        seconds = Mathf.Clamp(seconds, 0.02f, 3f);
+        string key = frequency + "/" + seconds + "/" + slide + "/" + noise;
+        AudioClip clip;
+        if (!clips.TryGetValue(key, out clip))
+        {
+            const int rate = 44100;
+            var data = new float[(int)(rate * seconds)];
+            double phase = 0;
+            for (int i = 0; i < data.Length; i++)
+            {
+                float t = (float)i / data.Length;
+                phase += frequency * Mathf.Max(0.05f, 1f + slide * t) / rate;
+                float wave = noise ? Random.Range(-1f, 1f) : Mathf.Sin((float)(phase % 1.0) * 2f * Mathf.PI) + 0.3f * Mathf.Sign(Mathf.Sin((float)(phase % 1.0) * 2f * Mathf.PI));
+                data[i] = wave * (1f - t) * Mathf.Min(1f, i / 200f) * 0.7f;
+            }
+            clip = AudioClip.Create(key, data.Length, 1, rate, false);
+            clip.SetData(data, 0);
+            if (clips.Count < 200) clips[key] = clip;
+        }
+        if (voice == null)
+        {
+            var g = new GameObject("Sounds");
+            Object.DontDestroyOnLoad(g);
+            voice = g.AddComponent<AudioSource>();
+        }
+        voice.PlayOneShot(clip, volume);
+    }
+
+    /// Only in OnGUI. x and y from 0 to 1 (0,0 = top left): the middle of the text. size = part of the screen height.
+    public static void Text(string text, float x, float y, float size = 0.05f, Color? color = null, TextAnchor anchor = TextAnchor.MiddleCenter)
+    {
+        var s = new GUIStyle(GUI.skin.label) { fontSize = Mathf.Max(10, (int)(Screen.height * size)), alignment = anchor, fontStyle = FontStyle.Bold, wordWrap = false, clipping = TextClipping.Overflow };
+        var box = s.CalcSize(new GUIContent(text));
+        float left = anchor == TextAnchor.MiddleLeft || anchor == TextAnchor.UpperLeft ? 0f : anchor == TextAnchor.MiddleRight || anchor == TextAnchor.UpperRight ? box.x : box.x / 2f;
+        var r = new Rect(Screen.width * x - left, Screen.height * y - box.y / 2f, box.x, box.y);
+        float d = Mathf.Max(1f, s.fontSize * 0.06f);
+        s.normal.textColor = new Color(0f, 0f, 0f, 0.8f);
+        GUI.Label(new Rect(r.x + d, r.y + d, r.width, r.height), text, s);
+        s.normal.textColor = color ?? Color.white;
+        GUI.Label(r, text, s);
+    }
+
+    /// Only in OnGUI. A button in the middle at x, y (0 to 1). True when it is pressed.
+    public static bool Button(string text, float x, float y, float width = 0.25f, float height = 0.09f)
+    {
+        var s = new GUIStyle(GUI.skin.button) { fontSize = Mathf.Max(10, (int)(Screen.height * height * 0.45f)), fontStyle = FontStyle.Bold };
+        return GUI.Button(new Rect(Screen.width * (x - width / 2f), Screen.height * (y - height / 2f), Screen.width * width, Screen.height * height), text, s);
+    }
+
+    /// Only in OnGUI. A dark see-through panel behind text.
+    public static void Panel(float x, float y, float width, float height, float dark = 0.6f)
+    {
+        var old = GUI.color;
+        GUI.color = new Color(0f, 0f, 0f, dark);
+        GUI.DrawTexture(new Rect(Screen.width * (x - width / 2f), Screen.height * (y - height / 2f), Screen.width * width, Screen.height * height), Texture2D.whiteTexture);
+        GUI.color = old;
+    }
+}
+
+/// The keyboard and mouse. It passes everything on; only while Jarvis tests the game does it press keys by itself.
+public static class Input
+{
+    public static bool Testing;
+    public static readonly HashSet<KeyCode> Held = new HashSet<KeyCode>(), Down = new HashSet<KeyCode>(), Up = new HashSet<KeyCode>();
+    static KeyCode Named(string name)
+    {
+        switch (name.ToLower())
+        {
+            case "space": return KeyCode.Space; case "left": return KeyCode.LeftArrow; case "right": return KeyCode.RightArrow;
+            case "up": return KeyCode.UpArrow; case "down": return KeyCode.DownArrow; case "return": case "enter": return KeyCode.Return;
+            case "escape": return KeyCode.Escape; case "left shift": return KeyCode.LeftShift; case "left ctrl": return KeyCode.LeftControl;
+        }
+        KeyCode k; return System.Enum.TryParse(name, true, out k) ? k : KeyCode.None;
+    }
+    public static bool GetKey(KeyCode k) { return Testing ? Held.Contains(k) : UnityEngine.Input.GetKey(k); }
+    public static bool GetKeyDown(KeyCode k) { return Testing ? Down.Contains(k) : UnityEngine.Input.GetKeyDown(k); }
+    public static bool GetKeyUp(KeyCode k) { return Testing ? Up.Contains(k) : UnityEngine.Input.GetKeyUp(k); }
+    public static bool GetKey(string k) { return GetKey(Named(k)); }
+    public static bool GetKeyDown(string k) { return GetKeyDown(Named(k)); }
+    public static bool GetKeyUp(string k) { return GetKeyUp(Named(k)); }
+    public static bool anyKey { get { return Testing ? Held.Count > 0 : UnityEngine.Input.anyKey; } }
+    public static bool anyKeyDown { get { return Testing ? Down.Count > 0 : UnityEngine.Input.anyKeyDown; } }
+    public static bool GetMouseButton(int b) { return Testing ? b == 0 && Held.Contains(KeyCode.Mouse0) : UnityEngine.Input.GetMouseButton(b); }
+    public static bool GetMouseButtonDown(int b) { return Testing ? b == 0 && Down.Contains(KeyCode.Mouse0) : UnityEngine.Input.GetMouseButtonDown(b); }
+    public static bool GetMouseButtonUp(int b) { return Testing ? b == 0 && Up.Contains(KeyCode.Mouse0) : UnityEngine.Input.GetMouseButtonUp(b); }
+    public static Vector3 mousePosition { get { return Testing ? new Vector3(Screen.width * (0.5f + 0.3f * Mathf.Sin(Time.unscaledTime)), Screen.height * 0.5f, 0f) : UnityEngine.Input.mousePosition; } }
+    public static Vector2 mouseScrollDelta { get { return Testing ? Vector2.zero : UnityEngine.Input.mouseScrollDelta; } }
+    public static int touchCount { get { return Testing ? 0 : UnityEngine.Input.touchCount; } }
+    public static Touch GetTouch(int i) { return UnityEngine.Input.GetTouch(i); }
+    static float Pair(KeyCode a, KeyCode b, KeyCode c, KeyCode d) { return (GetKey(a) || GetKey(b) ? 1f : 0f) - (GetKey(c) || GetKey(d) ? 1f : 0f); }
+    public static float GetAxisRaw(string axis)
+    {
+        if (axis == "Horizontal") return Pair(KeyCode.RightArrow, KeyCode.D, KeyCode.LeftArrow, KeyCode.A);
+        if (axis == "Vertical") return Pair(KeyCode.UpArrow, KeyCode.W, KeyCode.DownArrow, KeyCode.S);
+        return Testing ? 0f : UnityEngine.Input.GetAxisRaw(axis);
+    }
+    public static float GetAxis(string axis) { return Testing ? GetAxisRaw(axis) : UnityEngine.Input.GetAxis(axis); }
+    static KeyCode Button(string b) { return b == "Jump" ? KeyCode.Space : b == "Fire1" ? KeyCode.Mouse0 : b == "Submit" ? KeyCode.Return : b == "Cancel" ? KeyCode.Escape : KeyCode.None; }
+    public static bool GetButton(string b) { return Testing ? Held.Contains(Button(b)) : UnityEngine.Input.GetButton(b); }
+    public static bool GetButtonDown(string b) { return Testing ? Down.Contains(Button(b)) : UnityEngine.Input.GetButtonDown(b); }
+    public static bool GetButtonUp(string b) { return Testing ? Up.Contains(Button(b)) : UnityEngine.Input.GetButtonUp(b); }
+}

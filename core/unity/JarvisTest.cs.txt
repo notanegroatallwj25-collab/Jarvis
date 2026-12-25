@@ -1,0 +1,82 @@
+// Only when Jarvis starts the game with -jarvistest: it presses keys, takes pictures and writes down what goes wrong. Otherwise it does nothing.
+using System.Collections;
+using System.Collections.Generic;
+using System.IO;
+using UnityEngine;
+
+[DefaultExecutionOrder(-10000)]
+public class JarvisTest : MonoBehaviour
+{
+    string dir;
+    readonly List<string> errors = new List<string>();
+    readonly List<KeyCode> press = new List<KeyCode>(), release = new List<KeyCode>();
+
+    [RuntimeInitializeOnLoadMethod(RuntimeInitializeLoadType.BeforeSceneLoad)]
+    static void Begin()
+    {
+        var a = System.Environment.GetCommandLineArgs();
+        int i = System.Array.IndexOf(a, "-jarvistest");
+        if (i < 0 || i + 1 >= a.Length) return;
+        var g = new GameObject("JarvisTest");
+        DontDestroyOnLoad(g);
+        var t = g.AddComponent<JarvisTest>();
+        t.dir = a[i + 1];
+        Input.Testing = true;
+        Application.runInBackground = true;
+        Application.logMessageReceived += t.Log;
+    }
+
+    void Log(string text, string stack, LogType type)
+    {
+        if (type != LogType.Exception && type != LogType.Error && type != LogType.Assert) return;
+        var line = text.Trim() + " | " + stack.Trim().Replace("\n", " < ");
+        if (line.Length > 400) line = line.Substring(0, 400);
+        if (errors.Count < 12 && !errors.Contains(line)) { errors.Add(line); Say("ERROR", line); }
+    }
+
+    void Say(string kind, string text) { File.AppendAllText(Path.Combine(dir, "result.txt"), kind + "\t" + text.Replace("\r", " ").Replace("\n", " ") + "\n"); }
+
+    void Update()
+    {
+        AudioListener.volume = 0f;
+        Input.Down.Clear(); Input.Up.Clear();
+        foreach (var k in release) if (Input.Held.Remove(k)) Input.Up.Add(k);
+        foreach (var k in press) if (Input.Held.Add(k)) Input.Down.Add(k);
+        release.Clear(); press.Clear();
+    }
+
+    IEnumerator Tap(KeyCode k, float seconds) { press.Add(k); yield return new WaitForSecondsRealtime(seconds); release.Add(k); yield return null; yield return null; }
+
+    IEnumerator Picture(int n) { yield return new WaitForEndOfFrame(); ScreenCapture.CaptureScreenshot(Path.Combine(dir, "shot" + n + ".png")); yield return new WaitForSecondsRealtime(0.15f); }
+
+    IEnumerator Start()
+    {
+        yield return new WaitForSecondsRealtime(1f);
+        yield return Picture(0);
+        yield return Tap(KeyCode.Return, 0.08f);
+        yield return new WaitForSecondsRealtime(0.7f);
+        var moves = new[] { KeyCode.LeftArrow, KeyCode.RightArrow, KeyCode.UpArrow, KeyCode.RightArrow, KeyCode.LeftArrow, KeyCode.DownArrow };
+        int frames = Time.frameCount; float since = Time.realtimeSinceStartup;
+        for (int i = 0; i < 12; i++)
+        {
+            StartCoroutine(Tap(KeyCode.Space, 0.12f));
+            if (i % 3 == 0) StartCoroutine(Tap(KeyCode.Mouse0, 0.1f));
+            yield return Tap(moves[i % moves.Length], 0.3f);
+            if (i == 2) yield return Picture(1);
+        }
+        Say("FPS", ((Time.frameCount - frames) / Mathf.Max(0.1f, Time.realtimeSinceStartup - since)).ToString("0"));
+        yield return Picture(2);
+        var game = FindAnyObjectByType<Game>();
+        var test = typeof(Game).GetMethod("SelfTest");
+        if (game == null) Say("ERROR", "The Game object was destroyed while playing: it must live as long as the program");
+        else if (test == null) Say("ERROR", "public string SelfTest() is missing in class Game");
+        else
+        {
+            try { Say("SELFTEST", (test.Invoke(test.IsStatic ? null : game, null) ?? "").ToString()); }
+            catch (System.Exception e) { Say("ERROR", "SelfTest crashed: " + (e.InnerException ?? e)); }
+        }
+        yield return new WaitForSecondsRealtime(0.2f);
+        Say("END", "ok");
+        Application.Quit(0);
+    }
+}

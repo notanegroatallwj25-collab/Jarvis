@@ -1,0 +1,473 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Jarvis · Chess</title>
+<style>
+  :root {
+    --bg: #0d0b16; --panel: #16132a; --panel2: #1e1a38; --line: #2c2650; --text: #ece9f8; --dim: #9a93bf;
+    --violet: #8b5cf6; --teal: #2dd4bf; --light: #e9e4f6; --dark: #8f7fcf; --bad: #f87171; --warn: #fbbf24;
+  }
+  * { box-sizing: border-box; }
+  html, body { margin: 0; height: 100%; background: var(--bg); color: var(--text);
+    font-family: "IBM Plex Sans Arabic", "Segoe UI", system-ui, sans-serif; overflow: hidden; user-select: none; }
+  .wrap { display: flex; gap: 18px; height: 100%; padding: 18px; align-items: center; justify-content: center; }
+  .evalbar { width: 22px; border-radius: 6px; overflow: hidden; background: #24203a; position: relative;
+    border: 1px solid var(--line); flex: none; }
+  .evalbar .w { position: absolute; left: 0; right: 0; bottom: 0; background: #f4f2fb; transition: height .5s ease; }
+  .evalbar .num { position: absolute; left: 0; right: 0; font-size: 10px; text-align: center; font-weight: 700;
+    color: #4a4470; z-index: 2; }
+  .boardbox { position: relative; flex: none; }
+  .players { display: flex; justify-content: space-between; align-items: center; height: 34px; font-size: 14px; color: var(--dim); }
+  .players b { color: var(--text); font-weight: 600; }
+  .caps { display: flex; gap: 0; height: 22px; }
+  .caps img { width: 20px; height: 20px; margin-left: -6px; }
+  .caps img:first-child { margin-left: 0; }
+  #board { position: relative; border-radius: 6px; overflow: hidden; box-shadow: 0 10px 40px rgba(0,0,0,.45);
+    touch-action: none; }
+  .sq { position: absolute; width: 12.5%; height: 12.5%; }
+  .sq.l { background: var(--light); } .sq.d { background: var(--dark); }
+  .sq.last::after { content: ""; position: absolute; inset: 0; background: rgba(45, 212, 191, .42); }
+  .sq.sel::after { content: ""; position: absolute; inset: 0; background: rgba(139, 92, 246, .55); }
+  .sq.check { background: radial-gradient(circle, #ff4d4d 0%, #e0303080 45%, transparent 75%) !important; }
+  .sq .dot { position: absolute; left: 50%; top: 50%; width: 30%; height: 30%; transform: translate(-50%, -50%);
+    border-radius: 50%; background: rgba(20, 14, 50, .28); z-index: 3; pointer-events: none; }
+  .sq .ring { position: absolute; inset: 4%; border-radius: 50%; border: 6px solid rgba(20, 14, 50, .28); z-index: 3;
+    pointer-events: none; }
+  .sq.hover { box-shadow: inset 0 0 0 4px rgba(255,255,255,.75); }
+  .coord { position: absolute; font-size: 11px; font-weight: 700; z-index: 1; pointer-events: none; }
+  .coord.f { right: 4px; bottom: 2px; } .coord.r { left: 4px; top: 2px; }
+  .sq.l .coord { color: var(--dark); } .sq.d .coord { color: var(--light); }
+  .pc { position: absolute; left: 0; top: 0; width: 12.5%; height: 12.5%; z-index: 5; cursor: grab; will-change: transform;
+    background-size: 100%; background-repeat: no-repeat; }
+  .pc.anim { transition: transform .22s cubic-bezier(.3,.7,.4,1); }
+  .pc.drag { z-index: 50; cursor: grabbing; transition: none; filter: drop-shadow(0 8px 10px rgba(0,0,0,.4)); }
+  #arrows { position: absolute; inset: 0; z-index: 40; pointer-events: none; }
+  .side { width: 330px; height: min(92vh, 860px); display: flex; flex-direction: column; gap: 12px; flex: none; }
+  .card { background: var(--panel); border: 1px solid var(--line); border-radius: 14px; padding: 14px 16px; }
+  .title { display: flex; align-items: center; gap: 10px; font-size: 18px; font-weight: 700; }
+  .orb { width: 14px; height: 14px; border-radius: 50%; background: var(--teal); box-shadow: 0 0 14px var(--teal); }
+  .orb.think { background: var(--warn); box-shadow: 0 0 16px var(--warn); animation: pulse 1s infinite; }
+  @keyframes pulse { 50% { transform: scale(1.35); opacity: .7; } }
+  .status { font-size: 15px; margin-top: 8px; color: var(--dim); min-height: 20px; }
+  .status b { color: var(--text); }
+  .opening { font-size: 13px; color: var(--teal); margin-top: 4px; min-height: 18px; }
+  .says { font-size: 15px; line-height: 1.45; min-height: 44px; }
+  .says .who { color: var(--violet); font-weight: 700; font-size: 12px; letter-spacing: .08em; text-transform: uppercase;
+    display: block; margin-bottom: 4px; }
+  .coach { margin-top: 8px; font-size: 14px; color: var(--warn); min-height: 0; }
+  .coach.blunder { color: var(--bad); }
+  .moves { flex: 1; overflow-y: auto; font-size: 14px; padding: 8px 10px; }
+  .moves table { width: 100%; border-collapse: collapse; }
+  .moves td { padding: 3px 6px; border-radius: 4px; }
+  .moves td.n { color: var(--dim); width: 34px; }
+  .moves td.cur { background: var(--panel2); color: var(--teal); font-weight: 700; }
+  .btns { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; }
+  button { background: var(--panel2); color: var(--text); border: 1px solid var(--line); border-radius: 10px;
+    padding: 10px 6px; font: inherit; font-size: 14px; cursor: pointer; }
+  button:hover { border-color: var(--violet); }
+  button.main { background: var(--violet); border-color: var(--violet); font-weight: 700; }
+  button:disabled { opacity: .45; cursor: default; }
+  .toggles { display: flex; gap: 14px; font-size: 13px; color: var(--dim); margin-top: 10px; }
+  .toggles label { display: flex; gap: 6px; align-items: center; cursor: pointer; }
+  .modal { position: fixed; inset: 0; background: rgba(5,4,12,.72); display: none; align-items: center;
+    justify-content: center; z-index: 100; }
+  .modal.show { display: flex; }
+  .modal .card { width: 360px; }
+  .modal h3 { margin: 0 0 12px; }
+  .opts { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; margin-bottom: 14px; }
+  .opts button.on, .lv button.on { border-color: var(--teal); background: #123a3a; }
+  .lv { display: grid; grid-template-columns: repeat(2, 1fr); gap: 8px; margin-bottom: 16px; }
+  .promo { position: absolute; z-index: 90; display: none; background: var(--panel); border: 1px solid var(--violet);
+    border-radius: 10px; padding: 6px; gap: 6px; box-shadow: 0 10px 30px rgba(0,0,0,.6); }
+  .promo.show { display: flex; }
+  .promo div { width: 64px; height: 64px; background-size: 100%; cursor: pointer; border-radius: 8px; }
+  .promo div:hover { background-color: var(--panel2); }
+  .banner { position: absolute; left: 50%; top: 50%; transform: translate(-50%, -50%); z-index: 80; display: none;
+    background: rgba(22,19,42,.95); border: 1px solid var(--violet); border-radius: 14px; padding: 18px 26px;
+    text-align: center; font-size: 18px; font-weight: 700; box-shadow: 0 10px 40px rgba(0,0,0,.6); }
+  .banner.show { display: block; }
+  .banner button { margin-top: 12px; padding: 8px 18px; }
+  .err { color: var(--bad); font-size: 13px; min-height: 16px; margin-top: 6px; }
+  .nogame { text-align: center; color: var(--dim); }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <div class="evalbar" id="evalbar"><div class="w" id="evalw"></div><div class="num" id="evalnum"></div></div>
+  <div class="boardbox" id="boardbox">
+    <div class="players"><span><b id="topname">Jarvis</b> <span id="toplevel"></span></span><span class="caps" id="topcaps"></span></div>
+    <div id="board"><svg id="arrows"></svg></div>
+    <div class="players"><span><b>You</b></span><span class="caps" id="botcaps"></span></div>
+    <div class="promo" id="promo"></div>
+    <div class="banner" id="banner"><div id="bannertext"></div><button class="main" onclick="openNew()">New game</button></div>
+  </div>
+  <div class="side">
+    <div class="card">
+      <div class="title"><div class="orb" id="orb"></div>JARVIS · Chess</div>
+      <div class="status" id="status">Loading…</div>
+      <div class="opening" id="opening"></div>
+    </div>
+    <div class="card"><div class="says"><span class="who">Jarvis</span><span id="said">Drag a piece to move. You can also just tell me your move.</span></div>
+      <div class="coach" id="coach"></div><div class="err" id="err"></div></div>
+    <div class="card moves" id="moves"></div>
+    <div class="card">
+      <div class="btns">
+        <button class="main" onclick="openNew()">New game</button>
+        <button id="hintb" onclick="hint()">Hint</button>
+        <button id="undob" onclick="undo()">Undo</button>
+        <button onclick="flip()">Flip</button>
+        <button id="resignb" onclick="resign()">Resign</button>
+        <button onclick="copyPgn()">Copy moves</button>
+      </div>
+      <div class="toggles">
+        <label><input type="checkbox" id="snd" checked> Sounds</label>
+        <label><input type="checkbox" id="showeval" checked onchange="evalVis()"> Evaluation bar</label>
+      </div>
+    </div>
+  </div>
+</div>
+
+<div class="modal" id="newmodal"><div class="card">
+  <h3>New game</h3>
+  <div style="font-size:13px;color:var(--dim);margin-bottom:6px">You play</div>
+  <div class="opts" id="colors">
+    <button data-c="white" class="on">White</button><button data-c="random">Random</button><button data-c="black">Black</button>
+  </div>
+  <div style="font-size:13px;color:var(--dim);margin-bottom:6px">Jarvis's level</div>
+  <div class="lv" id="levels"></div>
+  <div class="btns" style="grid-template-columns:1fr 1fr">
+    <button onclick="closeNew()">Cancel</button><button class="main" onclick="startNew()">Play</button>
+  </div>
+</div></div>
+
+<script>
+const PIECES = __PIECES__;
+const TOKEN = new URLSearchParams(location.search).get("t") || "";
+const FILES = "abcdefgh";
+let S = null, shownV = -1, flipped = null, sel = null, drag = null, pendingPromo = null, lastAnimKey = "";
+let newColor = "white", newElo = null;
+const boardEl = document.getElementById("board");
+
+function api(path, body) {
+  const opt = body === undefined ? {} : {method: "POST", headers: {"Content-Type": "application/json", "X-Token": TOKEN},
+                                          body: JSON.stringify(body)};
+  return fetch(path + (path.includes("?") ? "&" : "?") + "t=" + encodeURIComponent(TOKEN), opt).then(r => r.json());
+}
+
+// ------------------------------------------------------------ size
+function layout() {
+  const side = 330 + 22 + 18 * 4;
+  const size = Math.floor(Math.max(280, Math.min(window.innerHeight - 36 - 68, window.innerWidth - side - 10)) / 8) * 8;
+  boardEl.style.width = boardEl.style.height = size + "px";
+  document.getElementById("evalbar").style.height = size + "px";
+  document.getElementById("evalbar").style.marginTop = "0px";
+}
+window.addEventListener("resize", () => { layout(); });
+
+// ------------------------------------------------------------ board geometry
+function orient() { return flipped !== null ? flipped : (S && S.you === "black"); }
+function sqXY(sq) {              // -> [col, row] on screen, 0..7
+  const f = FILES.indexOf(sq[0]), r = parseInt(sq[1]) - 1;
+  return orient() ? [7 - f, r] : [f, 7 - r];
+}
+function sqAt(x, y) {            // client px -> square name or null
+  const b = boardEl.getBoundingClientRect();
+  const c = Math.floor((x - b.left) / b.width * 8), r = Math.floor((y - b.top) / b.height * 8);
+  if (c < 0 || c > 7 || r < 0 || r > 7) return null;
+  return orient() ? FILES[7 - c] + (r + 1) : FILES[c] + (8 - r);
+}
+function parseFen(fen) {
+  const map = {}, rows = fen.split(" ")[0].split("/");
+  rows.forEach((row, i) => {
+    let f = 0;
+    for (const ch of row) {
+      if (/\d/.test(ch)) f += parseInt(ch);
+      else { map[FILES[f] + (8 - i)] = ch; f++; }
+    }
+  });
+  return map;
+}
+const isMine = p => p && S && ((S.you === "white") === (p === p.toUpperCase()));
+
+// ------------------------------------------------------------ drawing
+function drawSquares() {
+  boardEl.querySelectorAll(".sq").forEach(e => e.remove());
+  const targets = sel ? legalFrom(sel) : [];
+  const map = S && S.game ? parseFen(S.fen) : {};
+  for (let r = 0; r < 8; r++) for (let c = 0; c < 8; c++) {
+    const sq = orient() ? FILES[7 - c] + (r + 1) : FILES[c] + (8 - r);
+    const d = document.createElement("div");
+    const fi = FILES.indexOf(sq[0]), ri = parseInt(sq[1]) - 1;
+    d.className = "sq " + ((fi + ri) % 2 ? "l" : "d");
+    d.style.left = (c * 12.5) + "%"; d.style.top = (r * 12.5) + "%";
+    d.dataset.sq = sq;
+    if (S && S.last && S.last.includes(sq)) d.classList.add("last");
+    if (sel === sq) d.classList.add("sel");
+    if (S && S.check === sq) d.classList.add("check");
+    if (r === 7) d.insertAdjacentHTML("beforeend", `<span class="coord f">${sq[0]}</span>`);
+    if (c === 0) d.insertAdjacentHTML("beforeend", `<span class="coord r">${sq[1]}</span>`);
+    if (targets.includes(sq)) d.insertAdjacentHTML("beforeend", map[sq] ? '<div class="ring"></div>' : '<div class="dot"></div>');
+    boardEl.appendChild(d);
+  }
+}
+function place(el, sq) {
+  const [c, r] = sqXY(sq);
+  el.style.transform = `translate(${c * 100}%, ${r * 100}%)`;
+}
+function drawPieces(animate) {
+  boardEl.querySelectorAll(".pc").forEach(e => e.remove());
+  if (!S || !S.game) return;
+  const map = parseFen(S.fen);
+  for (const sq in map) {
+    const el = document.createElement("div");
+    el.className = "pc"; el.dataset.sq = sq;
+    el.style.backgroundImage = `url("${PIECES[map[sq]]}")`;
+    if (animate && S.last && sq === S.last[1]) {
+      place(el, S.last[0]);
+      boardEl.appendChild(el);
+      el.getBoundingClientRect();
+      el.classList.add("anim");
+      place(el, sq);
+    } else {
+      place(el, sq);
+      boardEl.appendChild(el);
+    }
+  }
+}
+function drawArrow() {
+  const svg = document.getElementById("arrows");
+  svg.innerHTML = "";
+  if (!S || !S.hint || S.hint.length < 4) return;
+  const b = boardEl.getBoundingClientRect(), u = b.width / 8;
+  svg.setAttribute("viewBox", `0 0 ${b.width} ${b.height}`);
+  const [c1, r1] = sqXY(S.hint.slice(0, 2)), [c2, r2] = sqXY(S.hint.slice(2, 4));
+  const x1 = (c1 + .5) * u, y1 = (r1 + .5) * u, x2 = (c2 + .5) * u, y2 = (r2 + .5) * u;
+  const ang = Math.atan2(y2 - y1, x2 - x1), head = u * .42;
+  const ex = x2 - Math.cos(ang) * head * .8, ey = y2 - Math.sin(ang) * head * .8;
+  svg.innerHTML = `<line x1="${x1}" y1="${y1}" x2="${ex}" y2="${ey}" stroke="rgba(45,212,191,.85)" stroke-width="${u * .17}" stroke-linecap="round"/>
+    <polygon points="${x2},${y2} ${x2 - Math.cos(ang - .5) * head},${y2 - Math.sin(ang - .5) * head} ${x2 - Math.cos(ang + .5) * head},${y2 - Math.sin(ang + .5) * head}" fill="rgba(45,212,191,.85)"/>`;
+}
+function capsImgs(list) {
+  const order = "qrbnpQRBNP";
+  return list.slice().sort((a, b) => order.indexOf(a) - order.indexOf(b))
+    .map(p => `<img src="${PIECES[p]}">`).join("");
+}
+function drawSide() {
+  const st = document.getElementById("status"), orb = document.getElementById("orb");
+  if (!S || !S.game) { st.innerHTML = "No game yet. Press <b>New game</b>."; return; }
+  orb.className = "orb" + (S.thinking ? " think" : "");
+  if (S.over || S.result) st.innerHTML = "<b>Game over.</b> " + (S.result || "");
+  else if (S.thinking) st.innerHTML = "<b>Jarvis is thinking…</b>";
+  else if (S.your_turn) st.innerHTML = `<b>Your move</b> (${S.you})`;
+  else st.innerHTML = "Jarvis to move";
+  document.getElementById("opening").textContent = S.opening || "";
+  document.getElementById("toplevel").textContent = "· " + S.level;
+  document.getElementById("said").textContent = S.said || (S.your_turn ? "Your move, sir. Drag a piece, or tell me the move." : "…");
+  const co = document.getElementById("coach");
+  co.textContent = S.coach || ""; co.className = "coach" + (/blunder/.test(S.coach || "") ? " blunder" : "");
+  // captured: pieces the opponent lost are shown next to the side that took them
+  const youCaps = S.captured[S.you], jCaps = S.captured[S.jarvis];
+  const bottomIsYou = (orient() ? "black" : "white") === S.you;
+  document.getElementById("botcaps").innerHTML = capsImgs(bottomIsYou ? youCaps : jCaps);
+  document.getElementById("topcaps").innerHTML = capsImgs(bottomIsYou ? jCaps : youCaps);
+  document.getElementById("topname").textContent = bottomIsYou ? "Jarvis" : "You";
+  document.querySelectorAll(".players b")[1].textContent = bottomIsYou ? "You" : "Jarvis";
+  // moves
+  let html = "<table>";
+  for (let i = 0; i < S.moves.length; i += 2) {
+    const cur = j => j === S.moves.length - 1 ? ' class="cur"' : "";
+    html += `<tr><td class="n">${i / 2 + 1}.</td><td${cur(i)}>${S.moves[i]}</td><td${cur(i + 1)}>${S.moves[i + 1] || ""}</td></tr>`;
+  }
+  const mv = document.getElementById("moves");
+  mv.innerHTML = html + "</table>" + (S.moves.length ? "" : '<div class="nogame">No moves yet</div>');
+  mv.scrollTop = mv.scrollHeight;
+  // eval
+  const w = Math.max(3, Math.min(97, S.win));
+  const evw = document.getElementById("evalw"), num = document.getElementById("evalnum");
+  const whiteBottom = !orient();
+  evw.style.height = (whiteBottom ? w : 100 - w) + "%";
+  evw.style.background = whiteBottom ? "#f4f2fb" : "#24203a";
+  document.getElementById("evalbar").style.background = whiteBottom ? "#24203a" : "#f4f2fb";
+  num.textContent = S.eval_text.replace("+", "");
+  const whiteAhead = S.eval >= 0;
+  num.style.top = (whiteAhead === whiteBottom) ? "auto" : "4px";
+  num.style.bottom = (whiteAhead === whiteBottom) ? "4px" : "auto";
+  num.style.color = whiteAhead ? "#4a4470" : "#e9e4f6";
+  document.getElementById("undob").disabled = S.thinking;
+  document.getElementById("hintb").disabled = !S.your_turn;
+  document.getElementById("resignb").disabled = !!(S.over || S.result);
+  const ban = document.getElementById("banner");
+  if ((S.over || S.result) && S.result) { document.getElementById("bannertext").textContent = S.result; ban.classList.add("show"); }
+  else ban.classList.remove("show");
+}
+function render(animate) {
+  drawSquares(); drawPieces(animate); drawArrow(); drawSide();
+}
+
+// ------------------------------------------------------------ sound (made here, no files)
+let ac = null;
+function tick(capture) {
+  if (!document.getElementById("snd").checked) return;
+  try {
+    ac = ac || new AudioContext();
+    const len = capture ? .12 : .07, buf = ac.createBuffer(1, ac.sampleRate * len, ac.sampleRate), d = buf.getChannelData(0);
+    for (let i = 0; i < d.length; i++) d[i] = (Math.random() * 2 - 1) * Math.pow(1 - i / d.length, capture ? 3 : 6);
+    const src = ac.createBufferSource(), f = ac.createBiquadFilter(), g = ac.createGain();
+    f.type = "bandpass"; f.frequency.value = capture ? 900 : 1400; g.gain.value = capture ? 1.6 : 1.2;
+    src.buffer = buf; src.connect(f); f.connect(g); g.connect(ac.destination); src.start();
+  } catch (e) {}
+}
+
+// ------------------------------------------------------------ moving
+function legalFrom(sq) { return S && S.legal ? [...new Set(S.legal.filter(u => u.startsWith(sq)).map(u => u.slice(2, 4)))] : []; }
+function canMove() { return S && S.game && S.your_turn && !S.thinking; }
+function tryMove(from, to) {
+  const opts = S.legal.filter(u => u.slice(0, 4) === from + to);
+  if (!opts.length) return false;
+  if (opts.some(u => u.length === 5)) { askPromo(from, to); return true; }
+  send(from + to);
+  return true;
+}
+function send(uci) {
+  sel = null;
+  // show it at once (Jarvis's answer comes from the server)
+  const map = parseFen(S.fen), capture = !!map[uci.slice(2, 4)];
+  S.your_turn = false; S.thinking = true; S.legal = []; S.hint = ""; S.last = [uci.slice(0, 2), uci.slice(2, 4)];
+  const p = map[uci.slice(0, 2)];
+  delete map[uci.slice(0, 2)];
+  map[uci.slice(2, 4)] = uci.length === 5 ? (S.you === "white" ? uci[4].toUpperCase() : uci[4]) : p;
+  if ((p === "K" || p === "k") && Math.abs(FILES.indexOf(uci[0]) - FILES.indexOf(uci[2])) === 2) {   // castling: the rook too
+    const r = uci[1], kside = uci[2] === "g";
+    map[(kside ? "f" : "d") + r] = map[(kside ? "h" : "a") + r]; delete map[(kside ? "h" : "a") + r];
+  }
+  S.fen = toFen(map) + " " + S.fen.split(" ").slice(1).join(" ");
+  render(false);
+  tick(capture);
+  document.getElementById("err").textContent = "";
+  api("/move", {uci}).then(r => { if (r.error) { document.getElementById("err").textContent = r.error; } poll(true); });
+}
+function toFen(map) {
+  let out = [];
+  for (let r = 8; r >= 1; r--) {
+    let row = "", e = 0;
+    for (const f of FILES) { const p = map[f + r]; if (p) { if (e) row += e; e = 0; row += p; } else e++; }
+    if (e) row += e; out.push(row);
+  }
+  return out.join("/");
+}
+function askPromo(from, to) {
+  const box = document.getElementById("promo"), wt = S.you === "white";
+  box.innerHTML = "";
+  for (const k of "qrbn") {
+    const d = document.createElement("div");
+    d.style.backgroundImage = `url("${PIECES[wt ? k.toUpperCase() : k]}")`;
+    d.onclick = () => { box.classList.remove("show"); send(from + to + k); };
+    box.appendChild(d);
+  }
+  const b = boardEl.getBoundingClientRect(), bb = document.getElementById("boardbox").getBoundingClientRect();
+  box.style.left = (b.left - bb.left + b.width / 2 - 145) + "px";
+  box.style.top = (b.top - bb.top + b.height / 2 - 38) + "px";
+  box.classList.add("show");
+  pendingPromo = true;
+}
+boardEl.addEventListener("pointerdown", e => {
+  if (!canMove()) return;
+  const sq = sqAt(e.clientX, e.clientY); if (!sq) return;
+  const map = parseFen(S.fen);
+  if (sel && sel !== sq && legalFrom(sel).includes(sq)) { const f = sel; sel = null; tryMove(f, sq); return; }
+  if (!isMine(map[sq])) { if (sel) { sel = null; drawSquares(); } return; }
+  const el = boardEl.querySelector(`.pc[data-sq="${sq}"]`); if (!el) return;
+  const wasSel = sel === sq;
+  sel = sq; drawSquares();
+  const b = boardEl.getBoundingClientRect();
+  drag = {sq, el, wasSel, b, moved: false, x0: e.clientX, y0: e.clientY};
+  el.classList.add("drag");
+  moveDrag(e);
+  boardEl.setPointerCapture(e.pointerId);
+});
+function moveDrag(e) {
+  if (!drag) return;
+  if (Math.abs(e.clientX - drag.x0) + Math.abs(e.clientY - drag.y0) > 4) drag.moved = true;
+  const u = drag.b.width / 8;
+  drag.el.style.transform = `translate(${e.clientX - drag.b.left - u / 2}px, ${e.clientY - drag.b.top - u / 2}px)`;
+  boardEl.querySelectorAll(".sq.hover").forEach(x => x.classList.remove("hover"));
+  const sq = sqAt(e.clientX, e.clientY);
+  if (sq && legalFrom(drag.sq).includes(sq)) { const t = boardEl.querySelector(`.sq[data-sq="${sq}"]`); t && t.classList.add("hover"); }
+}
+boardEl.addEventListener("pointermove", moveDrag);
+boardEl.addEventListener("pointerup", e => {
+  if (!drag) return;
+  const d = drag; drag = null;
+  d.el.classList.remove("drag");
+  boardEl.querySelectorAll(".sq.hover").forEach(x => x.classList.remove("hover"));
+  const to = sqAt(e.clientX, e.clientY);
+  if (to && to !== d.sq && tryMove(d.sq, to)) return;
+  place(d.el, d.sq);
+  if (d.wasSel && !d.moved) { sel = null; drawSquares(); }     // clicked the chosen piece again: let go of it
+});
+document.addEventListener("keydown", e => { if (e.key === "Escape") { sel = null; document.getElementById("promo").classList.remove("show"); drawSquares(); } });
+
+// ------------------------------------------------------------ buttons
+function openNew() {
+  const lv = document.getElementById("levels"); lv.innerHTML = "";
+  const levels = (S && S.levels) || [["Full strength", null]];
+  if (newElo === null && S && S.game) newElo = S.elo;
+  for (const [name, elo] of levels) {
+    const b = document.createElement("button");
+    b.textContent = name + (elo ? ` · ${elo}` : "");
+    if (elo === newElo) b.classList.add("on");
+    b.onclick = () => { newElo = elo; lv.querySelectorAll("button").forEach(x => x.classList.remove("on")); b.classList.add("on"); };
+    lv.appendChild(b);
+  }
+  document.getElementById("newmodal").classList.add("show");
+}
+document.querySelectorAll("#colors button").forEach(b => b.onclick = () => {
+  newColor = b.dataset.c; document.querySelectorAll("#colors button").forEach(x => x.classList.remove("on")); b.classList.add("on");
+});
+function closeNew() { document.getElementById("newmodal").classList.remove("show"); }
+function startNew() {
+  closeNew(); flipped = null; sel = null;
+  document.getElementById("said").textContent = "Setting up the board…";
+  api("/new", {color: newColor, elo: newElo}).then(() => poll(true));
+}
+function hint() { api("/hint", {}).then(r => { if (r.error) document.getElementById("err").textContent = r.error; else document.getElementById("said").textContent = `Try ${r.san} (${r.words}).`; poll(true); }); }
+function undo() { api("/undo", {}).then(r => { if (r.error) document.getElementById("err").textContent = r.error; poll(true); }); }
+function resign() { if (confirm("Resign this game?")) api("/resign", {}).then(() => poll(true)); }
+function flip() { flipped = !orient(); render(false); }
+function evalVis() { document.getElementById("evalbar").style.visibility = document.getElementById("showeval").checked ? "visible" : "hidden"; }
+function copyPgn() {
+  if (!S || !S.moves) return;
+  let t = ""; S.moves.forEach((m, i) => { t += (i % 2 ? "" : (i / 2 + 1) + ". ") + m + " "; });
+  navigator.clipboard.writeText(t.trim()); document.getElementById("err").textContent = "Moves copied.";
+}
+
+// ------------------------------------------------------------ keeping up with the game
+let polling = false;
+function poll(force) {
+  if (polling && !force) return;
+  polling = true;
+  api("/state").then(s => {
+    polling = false;
+    if (drag || pendingPromo && document.getElementById("promo").classList.contains("show")) return;
+    pendingPromo = null;
+    const changed = s.v !== shownV || !S || s.thinking !== S.thinking;
+    if (!changed) return;
+    const newMove = S && s.game && s.last && s.moves.length !== (S.moves || []).length;
+    const key = s.moves ? s.moves.length + ":" + (s.last || []).join("") : "";
+    const animate = newMove && key !== lastAnimKey && !(S && S.last && S.last.join("") === (s.last || []).join("") && S.fen.split(" ")[0] === s.fen.split(" ")[0]);
+    const capture = newMove && S && S.fen && s.last && !!parseFen(S.fen)[s.last[1]];
+    S = s; shownV = s.v; lastAnimKey = key;
+    if (sel && !(S.legal || []).some(u => u.startsWith(sel))) sel = null;
+    render(animate);
+    if (animate) tick(capture);
+  }).catch(() => { polling = false; document.getElementById("status").textContent = "Jarvis is not running (the board reconnects by itself)."; });
+}
+layout();
+render(false);
+poll(true);
+setInterval(poll, 450);
+</script>
+</body>
+</html>

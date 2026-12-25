@@ -1,0 +1,73 @@
+# Jarvis
+
+A voice assistant for Windows that does things: it opens apps, uses the screen, researches, writes documents, organizes files, reminds you, and **makes games, websites and apps when you ask**. Talk or type, in English or Arabic. You bring your own AI key; a free one is enough.
+
+## Install
+
+1. **[Download Jarvis.zip](../../releases/latest/download/Jarvis.zip)** (or take it from the [Releases page](../../releases/latest)) and unpack it (right click, **Extract All**) to a short place such as `C:\Jarvis`.
+2. Double-click **Install Jarvis.bat**. If Windows shows "Windows protected your PC", that is because the file is not signed: press **More info**, then **Run anyway**. You can read `install.ps1` first; it is short.
+3. The setup window opens. Enter your name, add a key, choose how Jarvis listens. Done.
+
+You need Windows 10 or 11 (64-bit, Intel or AMD), 8 GB of memory, about 6 GB of disk space and internet. An NVIDIA graphics card makes speech recognition faster and more accurate, but is not needed. A microphone is not needed either: you can type.
+
+Everything goes into the Jarvis folder. To remove Jarvis, delete the folder and the two shortcuts.
+
+## Keys
+
+Jarvis thinks with AI services, using **your** key. Add one in the setup window or later in **Settings**; every key is tested before it is saved.
+
+| Service | Cost | Good to know |
+|---|---|---|
+| [Google Gemini](https://aistudio.google.com/apikey) | free plan | the best start, can see the screen |
+| [Groq](https://console.groq.com/keys) | free plan | very fast |
+| [OpenRouter](https://openrouter.ai/keys) | free models | a daily limit |
+| [NVIDIA](https://build.nvidia.com), [Z.ai](https://z.ai/manage-apikey/apikey-list), [Cloudflare](https://dash.cloudflare.com), [Cohere](https://dashboard.cohere.com/api-keys) | free plans | more backups |
+| [Claude](https://platform.claude.com/keys/api-keys), [OpenAI](https://platform.openai.com/api-keys) | paid by use | used first when you add them |
+
+Free plans have limits per minute and per day, and the services change them. With several keys, Jarvis goes on with the next service when one is used up.
+
+## Try this
+
+- "Hey Jarvis, **make me a space game**" (then: "make the enemies faster", "undo the last change")
+- "Build a website for my bakery"
+- "What's on my screen?"
+- "Research the best laptops under 800 dollars and make a Word document"
+- "In the settings, turn on night light and make the text bigger" (he uses the mouse himself, looks if it worked, and goes on with what is missing)
+- "Tidy up my Downloads folder" (you see a preview first, and it can be undone)
+- "Remind me in 10 minutes to stretch"
+- "Let's play chess"
+
+To stop him: say **stop**, press **Esc twice**, or press the red STOP button.
+
+### Games with Unity
+
+Say "make me a small racing game **with Unity**". Jarvis writes the game in C#, builds it with the Unity editor on your PC (no window opens), plays it himself, repairs it and starts it. You get the finished `Build\Game.exe` and a normal Unity project that you can open in Unity Hub. You need Unity 6 with *Windows Build Support*, installed with Unity Hub, and a free Unity licence. These are small games made from simple shapes. Without Unity he tells you so and offers a web game.
+
+### How making things works
+
+Jarvis writes the program with the strongest AI you have a key for, opens it in a hidden browser, plays it or presses its buttons, sends the errors back to be repaired, looks at pictures of it, and opens the result. It takes a few minutes. Everything is saved in `Documents\Jarvis Creations`, with every earlier version. Stronger AI services make better games; with free plans a big wish can come out simpler than you imagined, or fail when the day's limit is used up.
+
+## Privacy and safety
+
+- Your voice is turned into text on your PC. Settings, memories, calendar and money notes stay in the `data` folder on your PC. Nothing is sent to the makers of Jarvis: there is no account, no server and no tracking.
+- What you ask, and pictures of the screen when a request needs them, goes to the AI service that answers. Free plans may use it for training: read the terms of the service, and do not say secrets.
+- The natural voice sends the sentences Jarvis speaks to Microsoft's speech service. Settings, Voice, `sapi` keeps that on the PC too.
+- Keys are stored encrypted with Windows (DPAPI): only your Windows user can read them.
+- Jarvis can use your mouse, keyboard and files. Deleting, sending, buying and publishing always ask first. AI makes mistakes: read what he asks before you say yes.
+
+## More
+
+- Gmail, Google Drive and YouTube: see [SETUP_GOOGLE.md](SETUP_GOOGLE.md).
+- Open the setup window again: `env\Scripts\python.exe jarvis.py --setup`. Check everything: `env\Scripts\python.exe jarvis.py --check`.
+- Your own tools: copy `plugins\example_dice`. All settings with explanations: `config.yaml`.
+- Jobs on the screen are done by [Freefall](https://github.com/walidboulanouar/freefall), which the installer adds. It needs a Gemini key, because it has to see the screen. Watch it with important things: it can still press a wrong button. Switch it off in the page Tools & Plugins.
+- The Minecraft player needs [Node.js](https://nodejs.org).
+- If something goes wrong, look in the `logs` folder. It can hold things you said, so read it before you share it.
+
+## Source code
+
+This repository is the complete program; `Jarvis.zip` holds the same files. To run it from a clone, double-click **Install Jarvis.bat** in the cloned folder. Your settings, keys and data are created on your PC and are ignored by git.
+
+## Licence
+
+GPL-3.0, see [LICENSE](LICENSE). It includes three.js (MIT) and the IBM Plex Sans Arabic font (OFL). The installer adds Freefall (MIT). Jarvis downloads Stockfish (GPL-3.0) and the speech models when they are first needed. Not connected to Marvel, or to any of the AI services.

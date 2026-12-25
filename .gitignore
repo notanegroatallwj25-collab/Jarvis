@@ -1,0 +1,15 @@
+# what belongs to you, never commit it
+config.yaml
+.env
+data/
+logs/
+workspace/
+workflows/
+client_secret*.json
+# installed by Install Jarvis.bat
+runtime/
+env/
+engines/
+models_local/
+node_modules/
+__pycache__/

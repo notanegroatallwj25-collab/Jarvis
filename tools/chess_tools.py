@@ -1,0 +1,721 @@
+"""Chess: Jarvis plays and analyses with Stockfish (engines\\stockfish.exe).
+The game is saved in data\\chess_game.json, so it survives a restart. Moves can be spoken:
+"e4", "knight f3", "knight to f3", "bishop takes c6", "castle kingside", "pawn takes d5", "e7 e8 queen".
+
+The LIVE board (tools\\_chess_live.py + ui\\chess_board.html) is a window where he drags pieces with the mouse;
+Jarvis answers on his own and says his move. Voice moves and board moves change the same saved game.
+Levels go from beginner (about 400) to full strength; the coach says when a move was a mistake."""
+import json, math, os, random, re, threading, time
+import chess, chess.engine, chess.pgn, chess.svg
+from core.config import ROOT
+from core.tool_registry import tool, ToolError
+
+ENGINE_PATH = os.path.join(ROOT, "engines", "stockfish.exe")
+GAME_FILE = os.path.join(ROOT, "data", "chess_game.json")
+BOARD_FILE = os.path.join(ROOT, "workspace", "chess_board.svg")
+_engine = None
+_lock = threading.Lock()              # the engine: one search at a time
+game_lock = threading.RLock()         # the saved game: one change at a time (board window + voice)
+thinking = threading.Event()          # set while Jarvis is choosing his move
+version = [0]                         # goes up on every change, so the board window knows when to redraw
+PIECE = {"knight": "N", "night": "N", "horse": "N", "bishop": "B", "rook": "R", "castle": "R", "queen": "Q", "king": "K",
+         "pawn": ""}
+NAME = {chess.PAWN: "pawn", chess.KNIGHT: "knight", chess.BISHOP: "bishop", chess.ROOK: "rook", chess.QUEEN: "queen",
+        chess.KING: "king"}
+LEVELS = [("Beginner", 400), ("Novice", 700), ("Casual", 1000), ("Club", 1400), ("Strong", 1800), ("Expert", 2200),
+          ("Master", 2600), ("Full strength", None)]
+
+# the best-known openings, as move lists (the longest match names the game)
+OPENINGS = [
+    ("e4", "King's Pawn Opening"), ("d4", "Queen's Pawn Opening"), ("c4", "English Opening"), ("Nf3", "Réti Opening"),
+    ("e4 e5", "Open Game"), ("e4 e5 Nf3 Nc6", "King's Knight Opening"), ("e4 e5 Nf3 Nc6 Bb5", "Ruy López"),
+    ("e4 e5 Nf3 Nc6 Bb5 a6", "Ruy López, Morphy Defense"), ("e4 e5 Nf3 Nc6 Bb5 Nf6", "Ruy López, Berlin Defense"),
+    ("e4 e5 Nf3 Nc6 Bc4", "Italian Game"), ("e4 e5 Nf3 Nc6 Bc4 Bc5", "Giuoco Piano"),
+    ("e4 e5 Nf3 Nc6 Bc4 Nf6", "Two Knights Defense"), ("e4 e5 Nf3 Nc6 Bc4 Bc5 b4", "Evans Gambit"),
+    ("e4 e5 Nf3 Nc6 d4", "Scotch Game"), ("e4 e5 Nf3 Nc6 Nc3 Nf6", "Four Knights Game"),
+    ("e4 e5 Nf3 Nf6", "Petrov's Defense"), ("e4 e5 Nf3 d6", "Philidor Defense"), ("e4 e5 f4", "King's Gambit"),
+    ("e4 e5 Nc3", "Vienna Game"), ("e4 e5 d4 exd4 c3", "Danish Gambit"), ("e4 e5 d4", "Center Game"),
+    ("e4 e5 Qh5", "Wayward Queen Attack"), ("e4 e5 Bc4", "Bishop's Opening"),
+    ("e4 c5", "Sicilian Defense"), ("e4 c5 Nf3 d6", "Sicilian Defense, Modern Variations"),
+    ("e4 c5 Nf3 d6 d4 cxd4 Nxd4 Nf6 Nc3 a6", "Sicilian Najdorf"),
+    ("e4 c5 Nf3 d6 d4 cxd4 Nxd4 Nf6 Nc3 g6", "Sicilian Dragon"), ("e4 c5 Nf3 Nc6", "Sicilian Defense, Old Sicilian"),
+    ("e4 c5 Nf3 e6", "Sicilian Defense, French Variation"), ("e4 c5 c3", "Sicilian Alapin"),
+    ("e4 c5 Nc3", "Closed Sicilian"), ("e4 c5 d4 cxd4 c3", "Smith-Morra Gambit"),
+    ("e4 e6", "French Defense"), ("e4 e6 d4 d5 e5", "French Advance"), ("e4 e6 d4 d5 Nc3", "French, Classical lines"),
+    ("e4 c6", "Caro-Kann Defense"), ("e4 c6 d4 d5 e5", "Caro-Kann Advance"), ("e4 d5", "Scandinavian Defense"),
+    ("e4 d6", "Pirc Defense"), ("e4 g6", "Modern Defense"), ("e4 Nf6", "Alekhine's Defense"),
+    ("d4 d5", "Closed Game"), ("d4 d5 c4", "Queen's Gambit"), ("d4 d5 c4 e6", "Queen's Gambit Declined"),
+    ("d4 d5 c4 dxc4", "Queen's Gambit Accepted"), ("d4 d5 c4 c6", "Slav Defense"), ("d4 d5 Bf4", "London System"),
+    ("d4 Nf6 Bf4", "London System"), ("d4 d5 Nf3 Nf6 Bf4", "London System"), ("d4 Nf6", "Indian Defense"),
+    ("d4 Nf6 c4 g6", "King's Indian / Grünfeld setup"), ("d4 Nf6 c4 g6 Nc3 Bg7", "King's Indian Defense"),
+    ("d4 Nf6 c4 g6 Nc3 d5", "Grünfeld Defense"), ("d4 Nf6 c4 e6 Nc3 Bb4", "Nimzo-Indian Defense"),
+    ("d4 Nf6 c4 e6 Nf3 b6", "Queen's Indian Defense"), ("d4 Nf6 c4 c5", "Benoni Defense"),
+    ("d4 f5", "Dutch Defense"), ("d4 e5", "Englund Gambit"), ("c4 e5", "English, Reversed Sicilian"),
+    ("f4", "Bird's Opening"), ("b3", "Larsen's Opening"), ("g3", "King's Fianchetto Opening"),
+]
+
+
+# ---------------------------------------------------------------- engine and saved game
+ENGINE_URL = "https://github.com/official-stockfish/Stockfish/releases/download/sf_19/stockfish-windows-x86-64-universal.zip"
+ENGINE_SHA = "3c8bf1f9ea66a09350a40df4f632288285ac206d99f33ab5842c408fc30b48a7"
+
+
+def get_engine():
+    """First chess game on this PC: download Stockfish (free, about 80 MB) from its official page. The file is checked."""
+    import hashlib, io, zipfile
+    import requests
+    from core import events
+    events.notify("system", "I am getting my chess engine, sir. It takes a minute, only this once.", "Jarvis")
+    try:
+        r = requests.get(ENGINE_URL, timeout=300)
+        r.raise_for_status()
+    except requests.RequestException as e:
+        raise ToolError(f"The chess engine could not be downloaded ({type(e).__name__}). Check the internet and try again.") from None
+    if hashlib.sha256(r.content).hexdigest() != ENGINE_SHA:
+        raise ToolError("The downloaded chess engine is not the file it should be, so I did not use it.")
+    with zipfile.ZipFile(io.BytesIO(r.content)) as z:
+        exe = max((i for i in z.infolist() if i.filename.lower().endswith(".exe")), key=lambda i: i.file_size)
+        os.makedirs(os.path.dirname(ENGINE_PATH), exist_ok=True)
+        with open(ENGINE_PATH + ".new", "wb") as f:
+            f.write(z.read(exe))
+    os.replace(ENGINE_PATH + ".new", ENGINE_PATH)
+
+
+def engine():
+    global _engine
+    if _engine is not None and _engine.protocol.returncode.done():
+        _engine = None                               # it crashed or was ended: start a new one
+    if _engine is None:
+        if not os.path.isfile(ENGINE_PATH):
+            get_engine()
+        _engine = chess.engine.SimpleEngine.popen_uci(ENGINE_PATH, timeout=30)      # 10 s was too short on a busy PC
+        _engine.configure({"Threads": max(1, (os.cpu_count() or 4) // 2), "Hash": 256})
+    return _engine
+
+
+def _load():
+    try:
+        with open(GAME_FILE, encoding="utf-8") as f:
+            g = json.load(f)
+        board = chess.Board(g.get("start", chess.STARTING_FEN))
+        for m in g["moves"]:
+            board.push_uci(m)
+        return board, g
+    except (OSError, ValueError, KeyError):
+        return None, None
+
+
+def _save(board, g):
+    g["moves"] = [m.uci() for m in board.move_stack]
+    os.makedirs(os.path.dirname(GAME_FILE), exist_ok=True)
+    tmp = GAME_FILE + ".tmp"
+    with open(tmp, "w", encoding="utf-8") as f:
+        json.dump(g, f)
+    os.replace(tmp, GAME_FILE)
+    version[0] += 1
+    if board.move_stack and (board.is_game_over() or g.get("result")):
+        _keep_finished(board, g)
+
+
+def _finished_file():
+    return os.path.join(os.path.dirname(GAME_FILE), "chess_last_game.json")
+
+
+def _keep_finished(board, g):
+    """The last finished game is kept on its own: taking moves back or a new game must not lose how it ended."""
+    try:
+        o = board.outcome()
+        he = "black" if g["jarvis"] == "white" else "white"
+        if o is None:
+            won, how = "jarvis", "you resigned"
+        else:
+            won = "draw" if o.winner is None else "him" if (o.winner == chess.WHITE) == (he == "white") else "jarvis"
+            how = o.termination.name.lower().replace("_", " ")
+        d = {"moves": g["moves"], "start": g.get("start", chess.STARTING_FEN), "jarvis": g["jarvis"], "elo": g.get("elo"),
+             "won": won, "how": how, "at": time.time()}
+        with open(_finished_file() + ".tmp", "w", encoding="utf-8") as f:
+            json.dump(d, f)
+        os.replace(_finished_file() + ".tmp", _finished_file())
+    except Exception as e:
+        print("   [the finished chess game could not be kept]", str(e)[:100])
+
+
+def last_game():
+    """(board, saved details) of the last finished game, or (None, None)."""
+    try:
+        with open(_finished_file(), encoding="utf-8") as f:
+            d = json.load(f)
+        b = chess.Board(d["start"])
+        for m in d["moves"]:
+            b.push_uci(m)
+        return b, d
+    except (OSError, ValueError, KeyError):
+        return None, None
+
+
+def last_game_note(hours=3):
+    """For the brain: how the last game ended, while it is still fresh."""
+    b, d = last_game()
+    if b is None or time.time() - d["at"] > hours * 3600:
+        return ""
+    who = {"jarvis": "YOU (Jarvis) won", "him": "HE won", "draw": "it was a draw"}[d["won"]]
+    return (f"\nLAST FINISHED CHESS GAME ({int((time.time() - d['at']) / 60)} minutes ago, level {level_name(d['elo'])}): "
+            f"{who} by {d['how']} after {(len(b.move_stack) + 1) // 2} moves. That game is OVER: when he talks about how it "
+            "went, talk about this result. For his mistakes use chess_review; to practise them, chess_practice.")
+
+
+def _game():
+    board, g = _load()
+    if board is None:
+        raise ToolError("There is no chess game going. Start one with chess_new_game.")
+    return board, g
+
+
+def level_name(elo):
+    for name, e in LEVELS:
+        if e == elo:
+            return name
+    return f"about {int(elo)} Elo" if elo else "Full strength"
+
+
+def opening_name(board):
+    """The name of the opening played so far ('' if none is known)."""
+    sans, b = [], chess.Board(_start(board))
+    for m in board.move_stack[:16]:
+        sans.append(b.san(m)); b.push(m)
+    seq, best = " ".join(sans), ("", "")
+    for moves, name in OPENINGS:
+        if (seq == moves or seq.startswith(moves + " ")) and len(moves) > len(best[0]):
+            best = (moves, name)
+    return best[1]
+
+
+# ---------------------------------------------------------------- words
+def spoken(board, move):
+    """'Knight takes on f6, check' - a move as it is said out loud. board = position BEFORE the move."""
+    if board.is_castling(move):
+        text = "castles " + ("kingside" if board.is_kingside_castling(move) else "queenside")
+    else:
+        piece = board.piece_at(move.from_square)
+        to = chess.square_name(move.to_square)
+        name = NAME[piece.piece_type] if piece else "piece"
+        if board.is_capture(move):
+            victim = board.piece_at(move.to_square)
+            text = f"{name} takes {NAME[victim.piece_type] if victim else 'pawn'} on {to}"
+        else:
+            text = f"{name} to {to}"
+        if move.promotion:
+            text += f", promotes to a {NAME[move.promotion]}"
+    after = board.copy(); after.push(move)
+    if after.is_checkmate():
+        text += ", checkmate"
+    elif after.is_check():
+        text += ", check"
+    return text
+
+
+def parse_move(board, said):
+    """A legal move from SAN, UCI or spoken words. Raises ToolError with the legal options when unclear."""
+    s = said.strip()
+    for attempt in (s, s.replace(" ", "")):
+        try:
+            return board.parse_san(attempt)
+        except ValueError:
+            pass
+        try:
+            m = chess.Move.from_uci(attempt.lower())
+            if m in board.legal_moves:
+                return m
+        except ValueError:
+            pass
+    if re.fullmatch(r"[KQRBN]?[a-h]?[1-8]?x?[a-h][1-8](=?[QRBN])?[+#]?|O-O(-O)?|0-0(-0)?", s.replace(" ", "")):
+        side = "White" if board.turn == chess.WHITE else "Black"
+        legal = ", ".join(sorted(board.san(m) for m in board.legal_moves))
+        raise ToolError(f"{s} is not a legal move right now. It is {side}'s turn. Legal moves: {legal}")
+    low = re.sub(r"[^a-z0-9 ]", " ", s.lower())
+    if re.search(r"\b(castle|castles|castling|o o)\b", low):
+        long_side = bool(re.search(r"\b(queen ?side|long)\b", low))
+        for m in board.legal_moves:
+            if board.is_castling(m) and board.is_queenside_castling(m) == long_side:
+                return m
+        raise ToolError("Castling that way is not legal right now.")
+    found = list(re.finditer(r"\b([a-h])\s?([1-8])\b", low))
+    squares = [m.group(1) + m.group(2) for m in found]
+    if not squares:
+        raise ToolError(f"I could not find a square in '{said}'. Say it like 'knight to f3' or 'e4'.")
+    before, after = low[:found[0].start()], low[found[-1].end():]     # "knight to f3" / "e7 e8 queen"
+    words = r"\b(knight|night|horse|bishop|rook|castle|queen|king|pawn)\b"
+    piece_word = next(iter(re.findall(words, before)), None)
+    promo_word = next(iter(re.findall(r"\b(queen|rook|bishop|knight)\b", after)), None)
+    ptype = {"N": chess.KNIGHT, "B": chess.BISHOP, "R": chess.ROOK, "Q": chess.QUEEN, "K": chess.KING,
+             "": chess.PAWN}[PIECE[piece_word]] if piece_word else None
+    promo = chess.Piece.from_symbol(PIECE[promo_word]).piece_type if promo_word else None
+    to = chess.parse_square(squares[-1])
+    frm = chess.parse_square(squares[0]) if len(squares) >= 2 else None
+    options = []
+    for m in board.legal_moves:
+        if m.to_square != to or (frm is not None and m.from_square != frm):
+            continue
+        if ptype is not None and board.piece_type_at(m.from_square) != ptype:
+            continue
+        if m.promotion and m.promotion != (promo or chess.QUEEN):    # no piece said: promote to a queen
+            continue
+        options.append(m)
+    if len(options) == 1:
+        return options[0]
+    if not options:
+        raise ToolError(f"'{said}' is not a legal move here. Legal moves: {_legal_list(board)}")
+    raise ToolError("That could be " + " or ".join(board.san(m) for m in options) + ". Which one?")
+
+
+def _legal_list(board):
+    return ", ".join(sorted(board.san(m) for m in board.legal_moves))
+
+
+def _score_words(score, turn=None):
+    """Engine score -> 'White is better by 1.4 pawns' / 'Black mates in 3'."""
+    pov = score.pov(chess.WHITE)
+    if pov.is_mate():
+        n = pov.mate()
+        return f"{'White' if n > 0 else 'Black'} mates in {abs(n)}" if n != 0 else "checkmate"
+    cp = pov.score() / 100
+    if abs(cp) < 0.3:
+        return f"about equal ({cp:+.2f})"
+    return f"{'White' if cp > 0 else 'Black'} is better by {abs(cp):.1f} pawns ({cp:+.2f})"
+
+
+def _wdl_words(info, turn=None):
+    wdl = info.get("wdl")
+    if not wdl:
+        return ""
+    w = wdl.pov(chess.WHITE)
+    return f" Win/draw/loss for White: {w.wins / 10:.0f}% / {w.draws / 10:.0f}% / {w.losses / 10:.0f}%."
+
+
+def _over(board):
+    if not board.is_game_over():
+        return ""
+    o = board.outcome()
+    if o.winner is None:
+        return f" The game is a draw ({o.termination.name.lower().replace('_', ' ')})."
+    return f" Game over: {'White' if o.winner else 'Black'} wins by {o.termination.name.lower().replace('_', ' ')}."
+
+
+def _moves_text(board):
+    return chess.Board(_start(board)).variation_san(board.move_stack) if board.move_stack else "(no moves yet)"
+
+
+def _start(board):
+    b = board.copy()
+    while b.move_stack:
+        b.pop()
+    return b.fen()
+
+
+def _draw(board, last=None):
+    os.makedirs(os.path.dirname(BOARD_FILE), exist_ok=True)
+    _, g = _load()
+    flip = bool(g) and g.get("jarvis") == "white"         # your side at the bottom
+    svg = chess.svg.board(board, lastmove=last, check=board.king(board.turn) if board.is_check() else None,
+                          orientation=chess.BLACK if flip else chess.WHITE, size=520)
+    with open(BOARD_FILE, "w", encoding="utf-8") as f:
+        f.write(svg)
+    return BOARD_FILE
+
+
+# ---------------------------------------------------------------- strength and the coach
+def _cp(score):
+    """Engine score -> centipawns for White (a mate counts as 10000)."""
+    return score.pov(chess.WHITE).score(mate_score=10000)
+
+
+def win_chance(cp):
+    """Centipawns -> winning chance in % for White (the curve Lichess uses)."""
+    return 50 + 50 * (2 / (1 + math.exp(-0.00368208 * max(-4000, min(4000, cp)))) - 1)
+
+
+def evaluate(board, seconds=0.35):
+    """(centipawns for White, best move or None) at full strength."""
+    if board.is_game_over():
+        o = board.outcome()
+        return (0 if o.winner is None else (10000 if o.winner else -10000)), None
+    with _lock:
+        engine().configure({"UCI_LimitStrength": False})
+        info = engine().analyse(board, chess.engine.Limit(time=seconds))
+    pv = info.get("pv") or [None]
+    return _cp(info["score"]), pv[0]
+
+
+def _weak_move(board, elo):
+    """Below 1320 Elo Stockfish cannot weaken itself enough: pick among its top moves with human-like noise."""
+    depth = max(1, min(6, int(elo) // 250))
+    with _lock:
+        engine().configure({"UCI_LimitStrength": False})
+        infos = engine().analyse(board, chess.engine.Limit(depth=depth), multipv=min(8, board.legal_moves.count()))
+    moves = [(i["score"].pov(board.turn).score(mate_score=10000), i["pv"][0]) for i in infos if i.get("pv")]
+    if random.random() < max(0.0, (1320 - elo) / 9000):            # now and then a plain beginner's move
+        return random.choice(list(board.legal_moves))
+    best = max(s for s, _ in moves)
+    temp = max(25.0, 300 - elo * 0.21)                             # 400 Elo: wild; 1200: nearly always sensible
+    weights = [math.exp(max(-50, (s - best) / temp)) for s, _ in moves]
+    return random.choices([m for _, m in moves], weights)[0]
+
+
+def _choose_move(board, g, think):
+    elo = g.get("elo")
+    if elo and int(elo) < 1320:
+        return _weak_move(board, int(elo))
+    with _lock:
+        eng = engine()
+        if elo:
+            eng.configure({"UCI_LimitStrength": True, "UCI_Elo": max(1320, min(3190, int(elo)))})
+        else:
+            eng.configure({"UCI_LimitStrength": False})
+        return eng.play(board, chess.engine.Limit(time=think)).move
+
+
+def judge(before_cp, after_cp, user_white):
+    """How good the user's move was, from the winning chances before and after it: '', inaccuracy, mistake, blunder."""
+    a, b = win_chance(before_cp), win_chance(after_cp)
+    lost = (a - b) if user_white else (b - a)
+    if lost >= 30:
+        return "blunder"
+    if lost >= 18:
+        return "mistake"
+    if lost >= 9:
+        return "inaccuracy"
+    return ""
+
+
+def _jarvis_moves(board, g, think):
+    """Jarvis plays one move. Returns (move, SAN, spoken words, evaluation words)."""
+    move = _choose_move(board, g, think)
+    words, san = spoken(board, move), board.san(move)          # name it BEFORE pushing it
+    board.push(move)
+    cp, best = evaluate(board)
+    g["eval"], g["best"] = cp, (board.san(best) if best else "")
+    return move, san, words, _score_words(chess.engine.PovScore(chess.engine.Cp(cp), chess.WHITE))
+
+
+def user_moves(board, g, move):
+    """Push the user's move; returns (SAN, spoken words, coach note). The coach compares the chances before/after."""
+    before = g.get("eval")
+    best_before = g.get("best", "")
+    san, words = board.san(move), spoken(board, move)
+    board.push(move)
+    after, _ = evaluate(board)
+    note = ""
+    if before is not None and g.get("coach", True):
+        verdict = judge(before, after, g["jarvis"] == "black")
+        if verdict and best_before and best_before != san:
+            note = f"That was {'an' if verdict == 'inaccuracy' else 'a'} {verdict}. Better was {best_before}."
+        elif verdict:
+            note = f"That was {'an' if verdict == 'inaccuracy' else 'a'} {verdict}."
+    g["eval"], g["coach_note"] = after, note
+    return san, words, note
+
+
+def new_game(user_color="white", elo=None, think=1.0, coach=True):
+    """Start a fresh game; Jarvis moves first when he is white. Returns (board, g, text)."""
+    if user_color == "random":
+        user_color = random.choice(["white", "black"])
+    if user_color not in ("white", "black"):
+        user_color = "white"
+    board = chess.Board()
+    g = {"jarvis": "black" if user_color == "white" else "white", "elo": int(elo) if elo else None,
+         "think": float(think or 1.0), "coach": bool(coach), "eval": 30, "best": "e4", "result": "", "said": ""}
+    text = f"New game. You are {user_color}, I am {g['jarvis']}, level: {level_name(g['elo'])}."
+    with game_lock:
+        if g["jarvis"] == "white":
+            thinking.set()
+            try:
+                move, san, words, _ = _jarvis_moves(board, g, g["think"])
+            finally:
+                thinking.clear()
+            text += f" My first move: {san} ({words})."
+            g["said"] = f"I play {words}."
+        else:
+            text += " No moves have been played yet: you move first."
+        _save(board, g)
+    return board, g, text + " Your move."
+
+
+def jarvis_reply(board, g):
+    """After the user's move: Jarvis answers (unless the game is over). Saves. Returns the sentence to say."""
+    note = g.get("coach_note", "")
+    if board.is_game_over():
+        g["result"] = _over(board).strip()
+        g["said"] = (note + " " if note else "") + _result_line(board, g)
+        _save(board, g)
+        return g["said"]
+    thinking.set()
+    try:                                  # 'thinking' stays on until his move is SAVED (the board page reads the file)
+        old_opening = opening_name(board)
+        jm, san, words, _ = _jarvis_moves(board, g, g.get("think", 1.0))
+        parts = [note] if note else []
+        parts.append(f"I play {words}.")
+        name = opening_name(board)
+        if name and name != old_opening and name != g.get("opening_said") and len(board.move_stack) <= 12:
+            parts.append(f"This is the {name}.")
+            g["opening_said"] = name
+        if board.is_game_over():
+            g["result"] = _over(board).strip()
+            parts.append(_result_line(board, g))
+        g["said"] = " ".join(parts)
+        _save(board, g)
+        return g["said"]
+    finally:
+        thinking.clear()
+
+
+def _result_line(board, g):
+    o = board.outcome()
+    if o is None:
+        return ""
+    if o.winner is None:
+        return f"It's a draw by {o.termination.name.lower().replace('_', ' ')}. Good game, sir."
+    jarvis_won = (o.winner == chess.WHITE) == (g["jarvis"] == "white")
+    how = o.termination.name.lower().replace("_", " ")
+    return f"Checkmate. I win this one, sir. Good game." if jarvis_won and how == "checkmate" else \
+        (f"Checkmate! Well played, sir, you beat me." if how == "checkmate" else
+         f"Game over by {how}: {'I win' if jarvis_won else 'you win'}.")
+
+
+def _wait_thinking(seconds=30):
+    end = time.time() + seconds
+    while thinking.is_set() and time.time() < end:
+        time.sleep(0.05)
+
+
+# ---------------------------------------------------------------- tools
+@tool("chess_new_game",
+      "Start a chess game against the user on the LIVE board (a window opens: he drags pieces with the mouse, or "
+      "says moves; Jarvis answers on his own and says his move). Be a chess nerd: name openings, plans and ideas. "
+      "Only say what the result says (who moved, which move): never invent moves.",
+      {"user_color": {"type": "string", "enum": ["white", "black", "random"], "description": "the user's side"},
+       "elo": {"type": "integer", "description": "only if the user asks for an easier/harder opponent: 400-3190 "
+                                                  "(400 beginner, 1000 casual, 1400 club, 2200 expert); leave out for full strength"},
+       "think_seconds": {"type": "number", "description": "Jarvis's thinking time per move, default 1"},
+       "show": {"type": "boolean", "description": "open the live board window (default true)"}},
+      required=[])
+def chess_new_game(user_color="white", elo=None, think_seconds=1.0, show=True):
+    board, g, text = new_game(user_color, elo, think_seconds)
+    _draw(board, board.peek() if board.move_stack else None)
+    if show is not False:
+        try:
+            from tools import _chess_live
+            _chess_live.open_window()
+            text += " The live board is open on the screen: drag a piece to move, or tell me the move."
+        except Exception as e:
+            text += f" (The live board window could not open: {str(e)[:80]}.)"
+    return text
+
+
+@tool("chess_move",
+      "Play the USER's move in Jarvis's OWN chess game (the live board); Jarvis then answers with his own move. "
+      "Give the move as said: SAN like 'Nf3', or words like 'knight to f3', 'bishop takes c6', 'castle kingside'. "
+      "NOT for a game on chess.com or another site: use chess_read_site_board for those.",
+      {"move": {"type": "string", "description": "the user's move"}})
+def chess_move(move):
+    _wait_thinking()
+    with game_lock:
+        board, g = _game()
+        if board.is_game_over():
+            return "The game is already over." + _over(board) + " Start a new one with chess_new_game."
+        if (board.turn == chess.WHITE) != (g["jarvis"] == "black"):
+            raise ToolError("It is my turn, not yours: the saved game is out of step. Start a new game.")
+        m = parse_move(board, move)
+        yours_san, yours, note = user_moves(board, g, m)
+        text = f"You played {yours_san} ({yours})."
+        _save(board, g)
+        said = jarvis_reply(board, g)
+        _draw(board, board.peek())
+        cp = g.get("eval", 0)
+        text += " " + said + f" Engine says: {_score_words(chess.engine.PovScore(chess.engine.Cp(cp), chess.WHITE))}."
+        text += f" Moves so far: {_moves_text(board)}"
+        return text
+
+
+@tool("chess_status", "The current state of Jarvis's own chess game (the live board): whose turn, the moves, "
+      "the evaluation, the opening and the level. Use it before talking about the game.")
+def chess_status():
+    board, g = _game()
+    cp = g.get("eval", 0)
+    side = "White" if board.turn else "Black"
+    you = "white" if g["jarvis"] == "black" else "black"
+    whose = "the user's" if (side.lower() == you) else "Jarvis's"
+    name = opening_name(board)
+    return (f"You (the user) are {you}, Jarvis is {g['jarvis']}, level {level_name(g.get('elo'))}. "
+            f"{side} to move ({whose} turn). Moves: {_moves_text(board)}."
+            + (f" Opening: {name}." if name else "")
+            + f" Evaluation: {_score_words(chess.engine.PovScore(chess.engine.Cp(cp), chess.WHITE))}." + _over(board))
+
+
+@tool("chess_analyze",
+      "Analyse a chess position like a grandmaster coach: evaluation, win chances and the best 3 lines. "
+      "Uses the current game unless a FEN or a PGN / move list is given.",
+      {"position": {"type": "string", "description": "optional FEN, PGN, or moves like '1. e4 e5 2. Nf3'"},
+       "seconds": {"type": "number", "description": "thinking time, default 3"}},
+      required=[])
+def chess_analyze(position="", seconds=3.0):
+    board = _board_from(position) if position else _game()[0]
+    return analyse_text(board, seconds)
+
+
+def analyse_text(board, seconds=3.0):
+    with _lock:
+        engine().configure({"UCI_LimitStrength": False, "UCI_ShowWDL": True})
+        infos = engine().analyse(board, chess.engine.Limit(time=float(seconds or 3)), multipv=3)
+    side = "White" if board.turn else "Black"
+    lines = []
+    for i, info in enumerate(infos, 1):
+        pv = info.get("pv", [])[:8]
+        lines.append(f"{i}. {board.variation_san(pv) if pv else '?'}  [{_score_words(info['score'], board.turn)}]")
+    name = opening_name(board) if board.move_stack else ""
+    head = (f"{side} to move." + (f" Opening: {name}." if name else "")
+            + f" Evaluation: {_score_words(infos[0]['score'], board.turn)}." + _wdl_words(infos[0], board.turn))
+    return head + " Best lines:\n" + "\n".join(lines) + _over(board)
+
+
+@tool("chess_hint", "Tell the user the best move for them in Jarvis's own chess game (only when they ask for a hint). "
+      "The live board also shows it as an arrow.")
+def chess_hint():
+    board, g = _game()
+    with _lock:
+        engine().configure({"UCI_LimitStrength": False})
+        info = engine().analyse(board, chess.engine.Limit(time=1.5))
+    pv = info.get("pv")
+    if not pv:
+        return "There is no move to suggest." + _over(board)
+    with game_lock:
+        b2, g2 = _load()
+        if b2 is not None and b2.fen() == board.fen():
+            g2["hint"] = pv[0].uci(); _save(b2, g2)
+    return f"Best move: {board.san(pv[0])} ({spoken(board, pv[0])}). Idea: {board.variation_san(pv[:5])}."
+
+
+@tool("chess_undo", "Take back the user's last move (and Jarvis's answer to it) in Jarvis's own chess game.")
+def chess_undo():
+    _wait_thinking()
+    with game_lock:
+        board, g = _game()
+        text = undo(board, g)
+        _draw(board, board.peek() if board.move_stack else None)
+        return text
+
+
+def undo(board, g):
+    if len(board.move_stack) <= (1 if g["jarvis"] == "white" else 0):
+        return "There are no moves of yours to take back."
+    board.pop()
+    if (board.turn == chess.WHITE) != (g["jarvis"] == "black"):    # that was my answer: your move goes too
+        board.pop()
+    g["result"], g["coach_note"], g["hint"] = "", "", ""
+    g["said"] = "Taken back."
+    cp, best = evaluate(board)
+    g["eval"], g["best"] = cp, (board.san(best) if best else "")
+    _save(board, g)
+    return f"Taken back. Moves so far: {_moves_text(board)}. Your move."
+
+
+def review(board, he_white, budget=12.0):
+    """[(chance lost in %, ply, verdict, his move, better move, FEN before)] worst first, and his accuracy in %."""
+    moves = list(board.move_stack)
+    b = chess.Board(_start(board))
+    each = max(0.05, min(0.25, budget / (len(moves) + 1)))
+    cp, best = evaluate(b, each)
+    bad, lost_all = [], []
+    for i, m in enumerate(moves):
+        mine, fen, san = (b.turn == chess.WHITE) == he_white, b.fen(), b.san(m)
+        better = b.san(best) if best else ""
+        b.push(m)
+        after, nxt = evaluate(b, each)
+        if mine:
+            lost = max(0.0, (win_chance(cp) - win_chance(after)) * (1 if he_white else -1))
+            lost = 0.0 if m == best else lost
+            lost_all.append(lost)
+            verdict = judge(cp, after, he_white)
+            if verdict and m != best:
+                bad.append((lost, i, verdict, san, better, fen))
+        cp, best = after, nxt
+    # the accuracy curve Lichess publishes, averaged over his moves
+    acc = [max(0.0, min(100.0, 103.1668 * math.exp(-0.04354 * x) - 3.1669)) for x in lost_all]
+    return sorted(bad, key=lambda x: -x[0]), (sum(acc) / len(acc) if acc else 100.0)
+
+
+def _move_no(board, ply):
+    first = chess.Board(_start(board))
+    n = first.fullmove_number + (ply + (0 if first.turn == chess.WHITE else 1)) // 2
+    return n
+
+
+@tool("chess_review", "Review his last FINISHED chess game against Jarvis: how it ended, his accuracy, and his biggest "
+      "mistakes with the better move for each. For 'review my game', 'what did I do wrong', 'where did I lose'. "
+      "Takes about 10 seconds.")
+def chess_review():
+    board, d = last_game()
+    if board is None:
+        raise ToolError("There is no finished game to review yet: finish a game against me first.")
+    he_white = d["jarvis"] == "black"
+    bad, acc = review(board, he_white)
+    end = {"jarvis": "Jarvis won", "him": "he won", "draw": "draw"}[d["won"]] + f" by {d['how']}"
+    text = (f"Last game: he was {'white' if he_white else 'black'}, level {level_name(d['elo'])}, {end}, "
+            f"{(len(board.move_stack) + 1) // 2} moves, opening: {opening_name(board) or 'unnamed'}. "
+            f"His accuracy: about {acc:.0f}%.")
+    if not bad:
+        return text + " No real mistakes of his were found."
+    n = {v: sum(1 for x in bad if x[2] == v) for v in ("blunder", "mistake", "inaccuracy")}
+    text += f" Blunders {n['blunder']}, mistakes {n['mistake']}, inaccuracies {n['inaccuracy']}. The biggest:"
+    for lost, ply, verdict, san, better, fen in bad[:3]:
+        text += f"\n- move {_move_no(board, ply)}: {san} was a {verdict}, better was {better} (cost {lost:.0f}% winning chance)"
+    return text + "\n(Say the main lesson in a few words, then offer: 'want to try that position again?' = chess_practice.)"
+
+
+@tool("chess_practice", "Put a position from his last finished game on the live board, just BEFORE one of his mistakes, so "
+      "he can find the better move and play on from there. Replaces the game on the board.",
+      {"which": {"type": "integer", "description": "1 = his biggest mistake (default), 2 = the second, 3 = the third"},
+       "elo": {"type": "integer", "description": "Jarvis's strength from here, e.g. 1000; empty = as in that game"}}, required=[])
+def chess_practice(which=1, elo=None):
+    board, d = last_game()
+    if board is None:
+        raise ToolError("There is no finished game yet: finish a game against me first.")
+    he_white = d["jarvis"] == "black"
+    bad, _ = review(board, he_white)
+    if not bad:
+        return "He made no real mistakes in that game: nothing to practise."
+    lost, ply, verdict, san, better, fen = bad[max(0, min(len(bad), int(which or 1)) - 1)]
+    b = chess.Board(fen)
+    cp, best = evaluate(b)
+    g = {"jarvis": d["jarvis"], "elo": int(elo) if elo else d["elo"], "think": 1.0, "coach": True, "eval": cp,
+         "best": b.san(best) if best else better, "result": "", "said": "Find a better move than last time, sir.", "start": fen}
+    _wait_thinking()
+    with game_lock:
+        _save(b, g)
+    from tools import _chess_live
+    _chess_live.open_window()
+    return (f"The position before move {_move_no(board, ply)} is on the live board; he is {'white' if he_white else 'black'} and to "
+            f"move. Last time he played {san} (a {verdict}). Do NOT tell him the better move unless he asks for a hint.")
+
+
+@tool("chess_show_board", "Show Jarvis's own chess game on the LIVE board window (the user can drag pieces with the "
+      "mouse there; it updates by itself after every move, also voice moves).")
+def chess_show_board():
+    board, _ = _game()
+    from tools import _chess_live
+    was_open = _chess_live.window_open()
+    _chess_live.open_window()
+    return (("The live board was already open; I brought it up. " if was_open else "The live board is open. ")
+            + f"{'White' if board.turn else 'Black'} to move. Moves: {_moves_text(board)}" + _over(board))
+
+
+def _board_from(text):
+    text = text.strip()
+    try:
+        return chess.Board(text)                              # a FEN
+    except ValueError:
+        pass
+    import io
+    game = chess.pgn.read_game(io.StringIO(text))
+    if game is None or (not list(game.mainline_moves()) and text):
+        raise ToolError("I could not read that position. Give a FEN, or moves like '1. e4 e5 2. Nf3'.")
+    return game.end().board()
