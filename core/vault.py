@@ -56,6 +56,7 @@ def write(values, path=None):
     tmp = path + ".new"
     with open(tmp, "wb") as f:
         f.write(blob)
+        f.flush(); os.fsync(f.fileno())       # really on the disk before the old one is replaced (a power cut left an empty file otherwise)
     with open(tmp, "rb") as f:
         if json.loads(_unprotect(f.read()).decode("utf-8")) != values:
             os.remove(tmp)
@@ -138,19 +139,20 @@ def load(env_path=None, vault_path=None):
                 merged = read(vault_path)
                 merged.update(new)
                 write(merged, vault_path)
-            _rewrite_env(env_path, {k: MARK for k in new})
+            _rewrite_env(env_path, {k: MARK for k in new}, new)
             report["moved"] = sorted(new)
         except Exception as e:
             report["error"] = f"a new key could not be encrypted ({e}); it still works from .env"
     return report
 
 
-def _rewrite_env(env_path, changes):
+def _rewrite_env(env_path, changes, only_if=None):
+    """only_if: a line is changed only while it still has this value (a key he pastes in that same moment is not lost)."""
     with open(env_path, encoding="utf-8-sig") as f:
         lines = parse_env(f.read())
     out = []
     for line, k, v in lines:
-        out.append(f"{k}={changes[k]}" if k in changes else line)
+        out.append(f"{k}={changes[k]}" if k in changes and (only_if is None or only_if.get(k) == v) else line)
     tmp = env_path + ".new"
     with open(tmp, "w", encoding="utf-8") as f:
         f.write("\n".join(out) + "\n")
@@ -180,7 +182,7 @@ def migrate(env_path=None, vault_path=None, backup_dir=None):
         write(merged, vault_path)
     if any(read(vault_path).get(k) != v for k, v in secrets_.items()):
         raise RuntimeError("the vault check failed; .env was not changed")
-    _rewrite_env(env_path, {k: MARK for k in secrets_})
+    _rewrite_env(env_path, {k: MARK for k in secrets_}, secrets_)
     return {"moved": sorted(secrets_), "backup": backup}
 
 
@@ -217,12 +219,16 @@ def restore_backup(backup_path, env_path=None):
 def status(env_path=None, vault_path=None):
     """Names only: which secrets are encrypted, which are still plain text in .env."""
     env_path, vault_path = env_path or ENV, vault_path or VAULT
-    enc = sorted(read(vault_path)) if exists(vault_path) else []
+    broken = ""
+    try:
+        enc = sorted(read(vault_path)) if exists(vault_path) else []
+    except Exception as e:                       # this is the command he is told to run when the vault cannot be opened
+        enc, broken = [], f"{type(e).__name__}: {e}"
     plain = []
     if os.path.isfile(env_path):
         with open(env_path, encoding="utf-8-sig") as f:
             plain = sorted(k for _, k, v in parse_env(f.read()) if k and is_secret(k) and v and v != MARK)
-    return {"encrypted": enc, "plain": plain}
+    return {"encrypted": enc, "plain": plain, **({"broken": broken} if broken else {})}
 
 
 # ---------------------------------------------------------------- never in logs, never in child programs

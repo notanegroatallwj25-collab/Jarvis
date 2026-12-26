@@ -1,0 +1,14 @@
+Jarvis is licensed under GPL-3.0 (see LICENSE). It contains work from other projects:
+
+NVIDIA-Labs Open Computer Agent (NOCA)
+Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
+This product includes software developed by NVIDIA CORPORATION & AFFILIATES and third-party software.
+Source: https://github.com/NVIDIA/NOCA (commit 0807956d52a0da2664259973ceb5d1e9122dd00f), Apache License 2.0, see licenses/Apache-2.0-NOCA.txt
+NOCA Codex harness
+Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
+
+Used here:
+- core/redact.py: adapted from 3p_agents/codex/app/audit.py. What was changed is written at the top of the file.
+- Ideas and rules, written anew for Jarvis (each file says which): core/arguments.py, core/assess.py, core/guides.py, core/mcp_client.py,
+  core/outcomes.py, core/results.py, core/seen.py, parts of core/llm.py, core/backup.py, tools/agent.py, tools/controls.py.
+Jarvis is not made, supported or endorsed by NVIDIA.

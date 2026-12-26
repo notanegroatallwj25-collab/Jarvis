@@ -58,7 +58,8 @@ def save(messages=None, step=None):
         return
     with _lock:
         if messages is not None:
-            current["messages"] = _no_images(messages)[-60:]
+            from core import redact, vault
+            current["messages"] = [redact.clean({k: vault.redact(v) if isinstance(v, str) else v for k, v in m.items()}) for m in _no_images(messages)[-60:]]
         if step is not None:
             current["step"] = step
         _write(CURRENT, current)
@@ -71,7 +72,8 @@ def doing(tool, args=""):
     if tool is None:
         current.pop("doing", None)
         return
-    current["doing"] = {"tool": tool, "args": str(args)[:400]}
+    from core import outcomes, redact
+    current["doing"] = {"tool": tool, "args": str(redact.clean(str(args)))[:400], "print": outcomes.fingerprint(tool, args)}
     save()
 
 

@@ -42,8 +42,8 @@ def _on_event(kind, data):
     elif kind == "heard":
         _add("heard", data.get("text", ""))
     elif kind == "approval":
-        _approval = {"summary": data.get("summary", ""), "risk": data.get("risk", ""),
-                     "details": str(data.get("details", ""))[:2000]}
+        _approval = {"number": data.get("number"), "summary": data.get("summary", ""), "risk": data.get("risk", ""),
+                     "details": (lambda d: d if len(d) <= 2000 else d[:2000] + f"\n... CUT: {len(d) - 2000} more characters. Read the rest on the PC before you approve.")(str(data.get("details") or ""))}
         _add("approval", data.get("summary", ""))
     elif kind == "approval_done":
         _approval = None
@@ -92,12 +92,15 @@ def _status():
 
 
 def _screenshot(width=1600, quality=70):
-    """The main screen as JPEG, with a red dot where the mouse is (a screenshot has no pointer)."""
-    from PIL import ImageDraw, ImageGrab
-    img = ImageGrab.grab(all_screens=False).convert("RGB")
+    """The screen he works on as JPEG, with a red dot where the mouse is (a screenshot has no pointer)."""
+    from PIL import ImageDraw
+    from core import displays
+    m = displays.choose()
+    img = displays.grab(m=m).convert("RGB")
     try:
         import pyautogui
         x, y = pyautogui.position()
+        x, y = x - m.x, y - m.y
         if 0 <= x < img.width and 0 <= y < img.height:
             r = max(6, img.width // 200)
             ImageDraw.Draw(img).ellipse((x - r, y - r, x + r, y + r), fill=(239, 68, 68), outline=(255, 255, 255), width=2)
@@ -309,8 +312,11 @@ class _Handler(BaseHTTPRequestHandler):
         if path == "/api/approve":
             from core import permissions
             ok = bool(body.get("ok"))
+            number = body.get("number")
+            if not permissions.gui_answer(ok, number if type(number) is int else None):
+                log_action("PHONE", "approval tapped for a question that is over: nothing was approved")
+                self._send(409, {"error": "That question is over. Nothing was approved."}); return
             log_action("PHONE", f"approval answered: {'yes' if ok else 'no'}")
-            permissions.gui_answer(ok)
             self._send(200, {"text": "Approved." if ok else "Denied."}); return
         self._send(404, {"error": "Not found."})
 

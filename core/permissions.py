@@ -70,13 +70,21 @@ _ask_lock = threading.Lock()          # one question at a time (foreground task 
 
 def new_task():
     _granted.clear(); _denied.clear()
+    _outside.pop(id(voice.interrupted), None)           # (background tasks keep theirs)
     _granted.update(_conversation)           # still allowed for this conversation
 
 
-def gui_answer(ok):
-    """Called by the GUI Approve / Deny buttons."""
+_question, _asked = 0, 0              # number of the question that is open now (0 = none), and of the last one
+
+
+def gui_answer(ok, number=None):
+    """The Approve / Deny buttons of the window and the phone. number: the question he saw when he pressed. A tap on an old card must never
+    approve the next, other action. False = that question is over. (After NVIDIA NOCA: a confirmation belongs to one question; our own code.)"""
     global _gui_answer
+    if not _question or number != _question:
+        return False
     _gui_answer = bool(ok)
+    return True
 
 
 def allowed_folders():
@@ -93,7 +101,7 @@ def effective_risk(tool_name, declared, builtin=True):
     override = (config.get("risk_overrides", {}) or {}).get(tool_name)
     if override not in LEVEL:
         return declared
-    if builtin and LEVEL[override] < LEVEL[declared]:
+    if (builtin or tool_name.startswith("mcp_")) and LEVEL[override] < LEVEL[declared]:      # (MCP tools are allowed one by one: core/mcp_login.py notices when they change)
         return declared
     return override
 
@@ -106,7 +114,6 @@ def _ask(question, strong, seconds, cancel=None):
     global _gui_answer
     global last_answer_at
     cancel = cancel or voice.interrupted
-    _gui_answer = None
     reasked = False
     with voice.expect_answer():
         asked_at = time.time()          # an answer given while he is still asking counts too
@@ -179,8 +186,29 @@ def _late_approval(tool_name, risk, summary):
 IMPORTANT = ("ask_permission", "freefall_risky_step", "mcp_")
 
 
-def no_question(tool_name, risk):
+_knows = set()                        # (task, group) he allowed after such a warning
+_outside = {}                         # id of the task's stop signal -> the orders found in outside text
+
+
+def orders_found(cancel, piece):
+    """A page, mail or file read in this task gives orders to the assistant: from now on every action of this task is asked, whatever he set.
+    (Text checks of NVIDIA NOCA look at the user's words only; watching what comes from outside is Jarvis's own addition.)"""
+    found = _outside
+    if len(found) > 20:
+        found.pop(next(iter(found)))
+    found[id(cancel)] = piece
+    for k in [k for k in _knows if k[0] == id(cancel)]:
+        _knows.discard(k)
+
+
+def under_orders(cancel):
+    return _outside.get(id(cancel), "")
+
+
+def no_question(tool_name, risk, cancel=None):
     """He does not want to be asked for ordinary things (his choice, 24 Dec 2026). DANGEROUS always asks."""
+    if cancel is not None and under_orders(cancel):
+        return False
     return risk == CONFIRM and config.get("permissions.ask", "all") == "important" and not tool_name.startswith(IMPORTANT)
 
 
@@ -195,11 +223,17 @@ def check(tool_name, risk, summary, group=None, details=None, background=False, 
     global last_answer_at, _last_timeout
     if risk == SAFE:
         return True
-    if no_question(tool_name, risk):
+    if no_question(tool_name, risk, cancel):
         log_action("ALLOWED", f"{risk} {tool_name}: {summary} | not asked (permissions.ask)")
         return True
+    warned = under_orders(cancel) if cancel is not None else ""
+    if warned and group and (id(cancel), group) in _knows:
+        warned = ""                                      # he was warned and said yes to this group already
+    if warned:
+        details = (f"CAREFUL: something read in this task gives orders to me: \"{warned}\". Allow this only if YOU want it.\n" + (details or ""))
+        print(f"   [careful: outside text gives orders: {warned}]")
     if group and risk == CONFIRM and not background:
-        if group in _granted: return True
+        if group in _granted and not warned: return True
         if group in _denied: return False
     late = _late_approval(tool_name, risk, summary)
     if late:
@@ -211,9 +245,12 @@ def check(tool_name, risk, summary, group=None, details=None, background=False, 
             if group in conversation_groups():
                 _conversation.add(group)
         return True
+    global _question, _asked, _gui_answer
     with _ask_lock:
+        _asked += 1
+        _gui_answer, _question = None, _asked            # (emptied before anybody can see the question: a quick tap is not lost either)
         hint = "Say yes / no" if risk == CONFIRM else "Say 'yes confirm' to approve"
-        events.emit("approval", risk=risk, tool=tool_name, summary=summary, hint=hint,
+        events.emit("approval", risk=risk, tool=tool_name, summary=summary, hint=hint, number=_question,
                     details=details or "", background=background)
         prefix = "For a background job: " if background else ""
         if risk == CONFIRM:
@@ -222,7 +259,9 @@ def check(tool_name, risk, summary, group=None, details=None, background=False, 
                         f"{'for this conversation' if lasting else 'for this task'}?"
                         if group in GROUPS else f"{prefix}Sir, should I {summary[:160]}?")
             print(f"   [CONFIRM] {tool_name}: {summary}")
-            ok, answer = _ask(question, False, 10, cancel)
+            if warned:
+                question = "Sir, careful: a text I read gives orders to me. " + question
+            ask = question, False, 10
         else:
             print("\n   ================ DANGEROUS ACTION ================")
             print(f"   Tool:   {tool_name}")
@@ -235,7 +274,11 @@ def check(tool_name, risk, summary, group=None, details=None, background=False, 
             spoken = f"{prefix}Sir, this is a dangerous action: {summary[:160]}."
             if details and events.gui_active:
                 spoken += " The full details are on screen."
-            ok, answer = _ask(spoken + " Say yes confirm to approve.", True, 15, cancel)
+            ask = spoken + " Say yes confirm to approve.", True, 15
+        try:
+            ok, answer = _ask(*ask, cancel)
+        finally:
+            _question = 0
         events.emit("approval_done", approved=ok)
     print("YOU:", answer or "(nothing heard)")
     if answer == "":
@@ -243,6 +286,8 @@ def check(tool_name, risk, summary, group=None, details=None, background=False, 
         voice.timed_out_at = time.time()
     else:
         last_answer_at = voice.answer_time = time.time()
+    if warned and group and ok:
+        _knows.add((id(cancel), group))
     if group and risk == CONFIRM and not background:
         (_granted if ok else _denied).add(group)
         if ok and group in conversation_groups():

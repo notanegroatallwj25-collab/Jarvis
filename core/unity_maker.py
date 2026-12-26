@@ -271,6 +271,12 @@ def deliver(code, folder, cancel=None):
     """Put the Unity project and the finished program into his folder. False = this version does not compile."""
     if not_allowed(code):
         return False
+    exe = os.path.join(folder, "Build", "Game.exe")
+    if os.path.isfile(exe):
+        try:
+            open(exe, "r+b").close()
+        except OSError:                                     # Windows keeps a running program locked: half of the new version would be copied
+            raise NoUnity("the game is still open: close it, then tell me again. Nothing was changed")
     with _lock:
         base, wrong = build(code, cancel)
         if wrong:

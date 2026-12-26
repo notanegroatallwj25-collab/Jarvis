@@ -76,7 +76,15 @@ On the board: **premove** by moving while Jarvis thinks (several in a row are fi
 - **Follow-ups.** After a stopped, refused or failed request, "yes, delete it" or "try again" means that request. Risky steps still ask first.
 - **"Did you finish?"** He answers from what is really running, and never starts the job a second time or makes up a time.
 - **Learning from mistakes.** When one way failed and another worked, or you correct him, he keeps a short note on your PC and uses it for similar requests. Ask "what did you learn from your mistakes?", or tell him to forget it. Switch: `memory.learn_from_mistakes` in `config.yaml`.
+- **"Done" means checked.** After a job with several parts he compares his answer with what the tools really did, and goes on when a part is missing. When a message was sent but no answer came back, he checks before he sends it again. Switch: `agent.assess`.
+- **Guides.** For common jobs (tidy a folder, fill in a form, get a file, write a document, change a setting, fix a problem) he follows a short guide from the `guides` folder. Put your own in `data\guides\<name>\SKILL.md`. Switch: `agent.guides`.
 - **"Don't ask me, try until it works"** lets him try three times as long before he stops. It does not switch off the questions before risky actions.
+
+### Several monitors, games with anti-cheat, connected services
+
+- **Monitors.** "How many monitors do I have?", "look at the left screen", "put Discord on my second monitor". Jarvis works on the screen that has the window in front, also with different scaling, and stops when a screen is plugged in or out in the middle of a job.
+- **Online games with anti-cheat** (Valorant, League of Legends, Fortnite, CS2 and others). Jarvis opens them, goes through menus, changes ordinary settings and explains what is on the screen. He never presses Start, never plays, aims or moves, gives no advice during a match, and never touches the anti-cheat program: the makers forbid that, and it can cost you your account.
+- **MCP servers with a login.** Add the address under `mcp_servers` in `config.yaml` and say "log in to ...". You log in on the page of the service; Jarvis never sees your password and keeps the login encrypted with Windows. Test, permissions, log in and log out are also under **Tools & Plugins**.
 
 ### How making things works
 
@@ -88,7 +96,7 @@ Jarvis writes the program with the strongest AI you have a key for, opens it in 
 - What you ask, and pictures of the screen when a request needs them, goes to the AI service that answers. Free plans may use it for training: read the terms of the service, and do not say secrets.
 - The natural voice sends the sentences Jarvis speaks to Microsoft's speech service. Settings, Voice, `sapi` keeps that on the PC too.
 - Keys are stored encrypted with Windows (DPAPI): only your Windows user can read them.
-- Jarvis can use your mouse, keyboard and files. Deleting, sending, buying and publishing always ask first. AI makes mistakes: read what he asks before you say yes.
+- Jarvis can use your mouse, keyboard and files. Deleting, sending, buying and publishing always ask first. When a page, mail or file contains orders for him, he tells you and asks before every action that follows. AI makes mistakes: read what he asks before you say yes.
 
 ## More
 
@@ -105,4 +113,4 @@ This repository is the complete program; `Jarvis.zip` holds the same files. To r
 
 ## Licence
 
-GPL-3.0, see [LICENSE](LICENSE). It includes three.js (MIT) and the IBM Plex Sans Arabic font (OFL). The installer adds Freefall (MIT). The names of the chess openings are from [lichess-org/chess-openings](https://github.com/lichess-org/chess-openings) (CC0). Jarvis downloads Stockfish (GPL-3.0) and the speech models when they are first needed. Not connected to Marvel, or to any of the AI services.
+GPL-3.0, see [LICENSE](LICENSE). It includes three.js (MIT) and the IBM Plex Sans Arabic font (OFL). The installer adds Freefall (MIT). The names of the chess openings are from [lichess-org/chess-openings](https://github.com/lichess-org/chess-openings) (CC0). Jarvis downloads Stockfish (GPL-3.0) and the speech models when they are first needed. Parts of the reliability work are adapted from or modelled on [NVIDIA NOCA](https://github.com/NVIDIA/NOCA) (Apache-2.0); what exactly is in [NOTICE](NOTICE). Not connected to Marvel, to NVIDIA, or to any of the AI services.

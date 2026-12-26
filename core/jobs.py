@@ -61,9 +61,11 @@ def start_job(name, func, kind="task", announce=True):
         try:
             job.note("started")
             job.result = str(func(job) or "finished")
-            job.status = "cancelled" if job.cancel.is_set() else "done"
+            # what it says itself counts: stopped too late means it was finished, and a job that gave up is not done
+            ended_early = job.cancel.is_set() and re.match(r"(?i)(?:cancelled|stopped)\b", job.result)
+            job.status = "cancelled" if ended_early else "failed" if getattr(job, "failed", False) else "done"
         except Exception as e:
-            job.status, job.result = "failed", f"{type(e).__name__}: {e}"
+            job.status, job.result = "cancelled" if job.cancel.is_set() else "failed", f"{type(e).__name__}: {e}"
             log_action("JOB_ERROR", f"#{job.id} {name}: {traceback.format_exc()[-400:]}")
         job.ended = time.time()
         job.note(f"{job.status}: {job.result[:200]}")
@@ -83,6 +85,8 @@ def cancel_job(job_id):
     j = _jobs.get(int(job_id))
     if not j:
         return False
+    if j.status != "running":
+        return "ended"
     j.cancel.set()
     return True
 
@@ -203,7 +207,8 @@ def run_workflow_steps(wf, job):
         if not ok:
             fails += 1
             if st.get("stop_on_error", True) or fails >= max_fail:
-                return f"stopped at step {i}: {str(result)[:200]}"
+                job.failed = True
+                return f"it could not go on after step {i}: {str(result)[:200]}"
     return outputs[-1][:300] if outputs else "all steps done"
 
 
@@ -280,11 +285,23 @@ def is_due(sched, last_run, now):
     return last_run is None or last_run < today_at
 
 
+_files = threading.RLock()       # reading, changing and saving one of these files is one step
+
+
 def _read_json(path, default):
     try:
         with open(path, encoding="utf-8") as f:
             return json.load(f)
-    except (FileNotFoundError, ValueError):
+    except FileNotFoundError:
+        return default
+    except ValueError:                           # damaged: kept under another name, never written over as if it were empty
+        aside = f"{path}.damaged-{datetime.datetime.now():%Y%m%d-%H%M%S}"
+        try:
+            os.replace(path, aside)
+            log_action("DAMAGED_FILE", f"{os.path.basename(path)} could not be read; kept as {os.path.basename(aside)}")
+            events.notify("system", f"Sir, my file {os.path.basename(path)} was damaged. I kept it and started a new one; the last backup has the older version.")
+        except OSError as e:
+            raise RuntimeError(f"{os.path.basename(path)} cannot be read and not be moved: nothing was changed") from e
         return default
 
 
@@ -298,17 +315,19 @@ def _write_json(path, data):
 
 # ---------------------------------------------------------------- reminders (survive a restart)
 def add_reminder(when, text, tag=None):
-    items = _read_json(REMINDERS, [])
-    items.append({"at": when.strftime("%Y-%m-%d %H:%M:%S"), "text": text, **({"tag": tag} if tag else {})})
-    _write_json(REMINDERS, items)
+    with _files:
+        items = _read_json(REMINDERS, [])
+        items.append({"at": when.strftime("%Y-%m-%d %H:%M:%S"), "text": text, **({"tag": tag} if tag else {})})
+        _write_json(REMINDERS, items)
 
 
 def remove_reminders(tag):
     """Remove waiting reminders that carry this tag (e.g. 'event:3'). Returns how many."""
-    items = _read_json(REMINDERS, [])
-    keep = [r for r in items if r.get("tag") != tag]
-    if len(keep) != len(items):
-        _write_json(REMINDERS, keep)
+    with _files:
+        items = _read_json(REMINDERS, [])
+        keep = [r for r in items if r.get("tag") != tag]
+        if len(keep) != len(items):
+            _write_json(REMINDERS, keep)
     return len(items) - len(keep)
 
 
@@ -320,8 +339,16 @@ def _check_reminders(now):
     from core import background
     if background.is_paused():
         return                                   # they wait; said after resume ("a little late")
-    items = _read_json(REMINDERS, [])
-    due = [r for r in items if datetime.datetime.strptime(r["at"], "%Y-%m-%d %H:%M:%S") <= now]
+    def is_now(r):
+        try:
+            return datetime.datetime.strptime(r["at"], "%Y-%m-%d %H:%M:%S") <= now
+        except (KeyError, TypeError, ValueError):            # one broken entry must not stop all the others
+            return False
+    with _files:
+        items = _read_json(REMINDERS, [])
+        due = [r for r in items if is_now(r)]
+        if due:
+            _write_json(REMINDERS, [r for r in items if r not in due])
     if due:
         for r in due:
             late = (now - datetime.datetime.strptime(r["at"], "%Y-%m-%d %H:%M:%S")).total_seconds() > 300
@@ -330,7 +357,6 @@ def _check_reminders(now):
             events.notify("reminders", f"Reminder, sir{why}: {r['text']}",
                           "Reminder")
             log_action("REMINDER", r["text"])
-        _write_json(REMINDERS, [r for r in items if r not in due])
 
 
 def _scheduler_loop():
@@ -342,7 +368,6 @@ def _scheduler_loop():
             briefing.check(now)
             paused = background.is_paused()
             state = _read_json(STATE, {})
-            changed = False
             for key, wf in load_workflows().items():
                 if not wf.get("schedule") or wf.get("enabled", True) is False:
                     continue
@@ -350,20 +375,24 @@ def _scheduler_loop():
                 if not sched:
                     continue
                 last = state.get(key)
-                last_dt = datetime.datetime.fromisoformat(last) if last else None
+                try:
+                    last_dt = datetime.datetime.fromisoformat(last) if last else None
+                except (TypeError, ValueError):
+                    last_dt = None
                 if "every_min" in sched and last_dt is None:      # first time seen: start counting from now
-                    state[key] = now.isoformat(timespec="seconds"); changed = True
+                    state[key] = now.isoformat(timespec="seconds"); _write_json(STATE, state)
                     continue
                 if is_due(sched, last_dt, now):
                     state[key] = now.isoformat(timespec="seconds")
-                    changed = True
+                    _write_json(STATE, state)                 # before it runs: after a crash it must not run (and send) a second time
                     if paused:
                         log_action("SCHEDULE", f"skipped workflow {wf['name']}: background is paused")
                         continue
                     log_action("SCHEDULE", f"running workflow {wf['name']} ({wf['schedule']})")
-                    run_workflow(key)
-            if changed:
-                _write_json(STATE, state)
+                    try:
+                        run_workflow(key)
+                    except Exception as e:                    # the others still get their turn
+                        log_action("SCHEDULER_ERROR", f"{key}: {e}")
         except Exception as e:
             log_action("SCHEDULER_ERROR", e)
         time.sleep(20)

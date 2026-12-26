@@ -3,7 +3,7 @@
 Each check gives (name, status, detail) with status ok / warn / fail. The daily run (health.time, or at start when
 the last one is older than a day) also asks one AI brain a tiny question; a quick run skips that. Results are kept in
 data\\maintenance_state.json; problems are spoken + tray + phone push (if on), once per run, never with secrets."""
-import datetime, os, shutil, sqlite3, threading, time
+import datetime, os, re, shutil, sqlite3, threading, time
 from contextlib import closing
 from core import config
 from core.config import ROOT
@@ -60,7 +60,7 @@ def _c_brain():
     t = time.time()
     out = llm.chat([{"role": "user", "content": "Reply with the single word OK."}], tier="fast", hedge=False)
     msg, model = (out[0], out[1]) if isinstance(out, tuple) else (out, "")
-    ok = "ok" in str((msg or {}).get("content", "")).lower()
+    ok = bool(re.search(r"\bok(?:ay)?\b", str((msg or {}).get("content", "")).lower()))
     if not ok:
         return "warn", "the brain answered strangely"
     return "ok", f"{model or 'a brain'} answered in {time.time() - t:.1f}s"
@@ -87,6 +87,9 @@ def _c_backup():
         return "warn", "automatic backups are off"
     if st.get("last_backup_error"):
         return "fail", "last backup failed: " + st["last_backup_error"][:100]
+    left_out = st.get("last_backup_skipped") or []
+    if left_out:
+        return "fail", f"the last backup is not complete, missing: {', '.join(left_out[:4])}"
     age = (time.time() - float(st.get("last_backup") or 0)) / 3600
     if not st.get("last_backup"):
         return "warn", "no backup yet"

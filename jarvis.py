@@ -26,6 +26,8 @@ def _right_python():
 
 
 _right_python()
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+from core import displays  # noqa: E402,F401  (first: then Windows gives real pixels for every screen, also with different scaling)
 if {"--encrypt-keys", "--decrypt-keys", "--key-status"} & set(sys.argv):
     sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
     from core import vault as _v
@@ -39,6 +41,8 @@ if {"--encrypt-keys", "--decrypt-keys", "--key-status"} & set(sys.argv):
         names = _v.unmigrate()
         print(f"Put {len(names)} key(s) back into .env as plain text; the vault is removed.")
     st = _v.status()
+    if st.get("broken"):
+        print(f"The encrypted keys cannot be opened ({st['broken']}). They only open for the Windows account that saved them. Put the keys in again, or restore a backup.")
     print(f"Encrypted (data\\vault.dpapi): {', '.join(st['encrypted']) or 'none'}")
     print(f"Plain text in .env:          {', '.join(st['plain']) or 'none'}")
     sys.exit(0)

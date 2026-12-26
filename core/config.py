@@ -1,14 +1,18 @@
 """Loads config.yaml and .env once, so every module reads the same settings."""
-import os, re
+import os, re, threading
 import yaml
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 
+_saving = threading.RLock()
 KEYS = {}            # what happened to the keys at start (vault on?, how many, errors): names only
 
 
 def _load_env():
     global KEYS
+    for name in ("NO_PROXY", "no_proxy"):              # Jarvis's own helpers on this PC are never asked through a company proxy
+        have = [x for x in os.environ.get(name, "").split(",") if x.strip()]
+        os.environ[name] = ",".join(dict.fromkeys(have + ["127.0.0.1", "localhost"]))
     try:
         from core import vault           # encrypted keys (DPAPI) first, then .env
         KEYS = vault.load()
@@ -132,6 +136,8 @@ def _watch():
                     continue
                 time.sleep(0.3)                          # let the editor finish writing
                 _mtime = os.path.getmtime(_PATH)
+                if not os.path.getsize(_PATH):
+                    raise SystemExit("\nconfig.yaml is empty\n")          # half saved, or emptied by accident: not "all settings back to normal"
                 new = _load_yaml()
                 CFG.clear(); CFG.update(new)             # same dict object: every module sees the change
                 last_error = ""
@@ -216,6 +222,15 @@ def _add_key(lines, want, value):
 
 
 def save_values(values):
+    """One at a time, and never over a change somebody else (his editor) saved in the same moment."""
+    with _saving:
+        for _ in range(4):
+            if _save_values(values):
+                return
+        raise RuntimeError("config.yaml is being changed by another program: the setting was not saved")
+
+
+def _save_values(values):
     """Change settings in config.yaml without touching anything else (comments and layout stay).
     values: {"audio.end_silence": 1.0, ...}. A key the file does not have yet must exist in config.default.yaml."""
     global _mtime, OVERLAY
@@ -226,7 +241,8 @@ def save_values(values):
             overlay_changed(mine)
         values = {k: v for k, v in values.items() if k not in mine}
         if not values:
-            return
+            return True
+    was = os.stat(_PATH).st_mtime_ns
     with open(_PATH, encoding="utf-8-sig") as f:
         lines = f.read().split("\n")
     for dotted, value in values.items():
@@ -257,8 +273,21 @@ def save_values(values):
                 node = node[part]
             _add_key(lines, want, value)
     new_text = "\n".join(lines)
-    yaml.safe_load(new_text)                      # never write a broken file
-    with open(_PATH, "w", encoding="utf-8") as f:
+    now = yaml.safe_load(new_text)                # never write a broken file
+    for dotted, value in values.items():
+        node = now
+        for part in dotted.split("."):
+            node = node.get(part) if isinstance(node, dict) else None
+        if node != yaml.safe_load(_yaml_value(value)):
+            raise ValueError(f"{dotted} could not be saved: that name is most likely written twice in config.yaml, and only the last one counts. Remove one of them")
+    tmp = _PATH + ".new"
+    with open(tmp, "w", encoding="utf-8") as f:
         f.write(new_text)
-    CFG.clear(); CFG.update(complete(yaml.safe_load(new_text) or {}))
+        f.flush(); os.fsync(f.fileno())
+    if os.stat(_PATH).st_mtime_ns != was:
+        os.remove(tmp)
+        return False
+    os.replace(tmp, _PATH)                        # whole or not at all: a crash in the middle left half a file before
+    CFG.clear(); CFG.update(complete(now or {}))
     _mtime = os.path.getmtime(_PATH)
+    return True

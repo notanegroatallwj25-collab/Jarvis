@@ -197,7 +197,11 @@ def important_emails(days=7, max_results=5):
     days = int(max(1, min(60, days or 7)))
     q = f"is:unread newer_than:{days}d -in:spam -in:trash"
     res = g.users().messages().list(userId="me", q=q, maxResults=40).execute()
-    ids = [m["id"] for m in res.get("messages", [])]
+    ids, more = [m["id"] for m in res.get("messages", [])], bool(res.get("nextPageToken"))
+    if more:                                         # more than one page: also what Gmail itself calls important or he marked, however old in this time
+        res = g.users().messages().list(userId="me", q=q + " {is:important is:starred}", maxResults=40).execute()
+        ids = list(dict.fromkeys(ids + [m["id"] for m in res.get("messages", [])]))
+    rest = " There are more unread ones: I read the newest 40 and those Gmail calls important." if more else ""
     if not ids:
         return f"No unread emails in the last {days} days."
     msgs = []
@@ -228,12 +232,12 @@ def important_emails(days=7, max_results=5):
     skipped = len(ranked) - len(top)
     if not top:
         return (f"Nothing looks important among {len(ranked)} unread emails of the last {days} days "
-                "(promotions, social and notifications only).")
+                "(promotions, social and notifications only)." + rest)
     lines = [f"id {m['id']} | from {_header(m, 'From')[:60]} | {_header(m, 'Subject')[:100]} | "
              f"{_header(m, 'Date')[:16]} | why: {'; '.join(why) or 'personal'} | {m.get('snippet', '')[:120]}"
              for _, m, why in top]
     return (f"{len(top)} that look important (of {len(ranked)} unread in {days} days; {skipped} others are "
-            "promotions, social or routine notices):\n" + "\n".join(lines))
+            f"promotions, social or routine notices).{rest}\n" + "\n".join(lines))
 
 
 @tool("read_email", "Read one email in full by its id (from check_email).", {"message_id": S("the id")}, untrusted=True)

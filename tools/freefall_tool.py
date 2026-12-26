@@ -2,7 +2,7 @@
 
 On Windows Freefall has no window and no microphone, only the engine: Jarvis hears, talks and asks for permission."""
 import json, os, queue, re, shutil, subprocess, tempfile, threading, time
-from core import config, model_bridge, permissions, voice
+from core import anticheat, config, model_bridge, permissions, voice
 from core.config import ROOT
 from core.logger import log_action
 from core.tool_registry import tool, ToolError
@@ -24,6 +24,7 @@ def command(dry=False, only_pid=0, page=""):
     if not os.path.isfile(python):
         raise ToolError("Freefall is not installed on this PC. Do the task with the other screen tools.")
     return [python, "-I", "-u", os.path.join(ROOT, "core", "freefall_run.py"), os.path.join(HOME, "src")] + (["--dry"] if dry else []) + \
+        [f"--not-in={n}" for n in anticheat.GAMES] + \
         ([f"--only-pid={only_pid}"] if only_pid else []) + ([f"--page={page}"] if page else [])
 
 
@@ -95,16 +96,18 @@ _task, _said_yes = "", set()
 
 def spot(what):
     """The name of what is under a click of Freefall ('click 145 210 left', counted on a picture at most 1280 wide), '' = unknown."""
-    m = re.match(r"(?:double[ -]?|right[ -]?)?click (\d+) (\d+)", what)
-    if not m:
+    at = re.match(r"(?:double[ -]?|right[ -]?)?click (\d+) (\d+)", what)
+    if not at:
         return ""
     try:
-        import pyautogui, uiautomation as auto
-        scale = max(1.0, max(pyautogui.size()) / 1280)
+        import uiautomation as auto
+        from core import displays
+        m = displays.choose()                            # the same screen Freefall follows: the one with the window in front
+        scale = max(1.0, max(m.w, m.h) / 1280)
         with auto.UIAutomationInitializerInThread():
             for wait in (0, 0.4, 0.6):                   # a browser names its buttons only a moment after the first question
                 time.sleep(wait)
-                c = auto.ControlFromPoint(int(int(m[1]) * scale), int(int(m[2]) * scale))
+                c = auto.ControlFromPoint(int(m.x + int(at[1]) * scale), int(m.y + int(at[2]) * scale))
                 for _ in range(3):                       # the picture or text inside a button: its button has the name
                     if c is None or (c.Name or "").strip():
                         break
@@ -229,7 +232,8 @@ def run(task, cmd=None, env=None, stop=voice.check_stop, allow=allowed, limit=LI
                     lines.append(f"aim corrected for '{d['label']}': {d['x']:.0f},{d['y']:.0f} -> {spot[0]},{spot[1]}")
             elif line.startswith("@@ASK "):
                 asked = time.time()
-                tell("yes" if not status and allow(json.loads(line[6:])) else "no")
+                question = json.loads(line[6:])
+                tell(("yes" if not status and allow(question) else "no") + f" {question.get('n', 0)}")
                 end += time.time() - asked
             elif line.strip():
                 lines.append(line)
@@ -527,6 +531,9 @@ def hint(text):
 def screen_task(task):
     if not enabled():
         raise ToolError("He switched Freefall off (Tools & Plugins page). Do it with the other screen tools.")
+    game = anticheat.front()
+    if game:                                             # a helper that clicks by itself has no place in there, not even in the menus
+        raise ToolError(f"Freefall never works inside {game}. For its menus and settings use click_text, one click at a time.")
     global _task
     _said_yes.clear()
     _step_aside()

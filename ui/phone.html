@@ -240,8 +240,9 @@ async function ask() {
   try { await api("/api/ask", { text: t }); $("ask").value = ""; poll(); } catch (e) { toast(e.message); }
 }
 $("ask").addEventListener("keydown", e => { if (e.key === "Enter" && !e.shiftKey) { e.preventDefault(); ask(); } });
+let shownQuestion = null;          // the question on the card he sees: an answer counts only for that one
 async function approve(ok) {
-  try { const j = await (await api("/api/approve", { ok })).json(); toast(j.text); $("approval").style.display = "none"; }
+  try { const j = await (await api("/api/approve", { ok, number: shownQuestion })).json(); toast(j.text); $("approval").style.display = "none"; }
   catch (e) { toast(e.message); }
 }
 async function status() {
@@ -300,6 +301,7 @@ async function poll() {
     while (feed.children.length > 60) feed.removeChild(feed.firstChild);
     feed.scrollTop = feed.scrollHeight;
     const ap = j.approval;
+    shownQuestion = ap ? ap.number : null;
     $("approval").style.display = ap ? "block" : "none";
     if (ap) { $("apSummary").textContent = ap.summary; $("apDetails").textContent = ap.details || ""; }
     setOnline(true, j.task ? "Working on: " + j.task : "Online");

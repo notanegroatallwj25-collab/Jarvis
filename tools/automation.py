@@ -127,7 +127,10 @@ def job_status():
 
 @tool("cancel_job", "Stop a background job by its number.", {"job_id": {"type": "number"}})
 def cancel_job(job_id):
-    return f"Cancelling job {int(job_id)}." if jobs.cancel_job(job_id) else f"There is no job number {job_id}."
+    how = jobs.cancel_job(job_id)
+    if how == "ended":
+        return f"Job {int(job_id)} was already over, so there was nothing to stop. job_status says how it ended."
+    return f"I asked job {int(job_id)} to stop; it stops at its next step." if how else f"There is no job number {job_id}."
 
 
 # ---------------------------------------------------------------- one switch for all background activity

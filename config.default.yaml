@@ -313,6 +313,8 @@ agent:
   max_failures: 3                 # after this many failed attempts he stops and asks you (3 times as many when you say "don't ask me, try until it works")
   specialists_together: 3         # big requests: how many specialists may work at the same time
   final_check: true               # before saying "done": checks every part of the request and the plan were done
+  assess: true                    # bigger jobs: a quick second brain checks that a tool result really shows every part (about 1 second)
+  guides: true                    # the guides in guides\ and data\guides\ (how a kind of task is done well and how to check it)
 
 memory:
   save_conversations: true
@@ -382,6 +384,9 @@ browser:
 google:
   credentials_file: '{jarvis}\data\google_credentials.json'
 
+# A server that wants a login needs nothing more than its address:   - { name: shop, url: "https://example.org/mcp" }   then say "log in to shop".
+# Only when the service wants its apps registered by hand:  oauth: { client_id: "...", issuer: "https://login.example.org", client_secret_ref: MY_KEY_NAME }  (oauth: false = never log in)
+# What a server may do: say "what may shop do without asking" or use Tools & Plugins. A tool that changes on the server asks again.
 mcp_servers: []
 # Example:
 # - name: everything

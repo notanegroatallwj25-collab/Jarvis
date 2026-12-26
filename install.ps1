@@ -10,7 +10,8 @@ $Runtime = Join-Path $Root "runtime"
 $Uv = Join-Path $Runtime "uv.exe"
 $Py = Join-Path $Root "env\Scripts\python.exe"
 $FreefallCommit = "88520b21c6afdb85ad616d3486ca6cf988a40eeb"     # version 0.3.1
-$UvUrl = "https://github.com/astral-sh/uv/releases/download/0.14.0/uv-x86_64-pc-windows-msvc.zip"
+$UvVersion = "0.14.0"
+$UvUrl = "https://github.com/astral-sh/uv/releases/download/$UvVersion/uv-x86_64-pc-windows-msvc.zip"
 $UvSha = "4599e5fcab7f4eb1c1524c2ead0a95f825971b5d32015cdc22477193b4b7e27f"
 
 function Say($text) { Write-Host ""; Write-Host "  $text" -ForegroundColor Cyan }
@@ -46,6 +47,7 @@ try {
     $env:UV_PYTHON_INSTALL_REGISTRY = "0"
     $env:UV_NO_CONFIG = "1"
     $env:UV_HTTP_TIMEOUT = "300"
+    if ((Test-Path $Uv) -and -not ((& $Uv --version) -like "uv $UvVersion*")) { Remove-Item $Uv }     # an older tool from an earlier install
     if (-not (Test-Path $Uv)) {
         Say "1 of 4  Getting the installer tool (uv)"
         $zip = Join-Path $Runtime "uv.zip"
@@ -65,7 +67,9 @@ try {
         Invoke-Uv pip install --python $Py --require-hashes -r (Join-Path $Root "requirements-gpu.txt")
     }
     $ff = Join-Path $Runtime "Freefall"
-    if (-not (Test-Path "$ff\env\Scripts\python.exe") -and -not $NoFreefall) {
+    $ffMark = Join-Path $ff "installed.txt"               # written last: an install that broke off is repaired, a newer version is fetched
+    $ffHad = Test-Path "$ff\env\Scripts\python.exe"
+    if (-not ($ffHad -and (Test-Path $ffMark) -and ((Get-Content $ffMark -TotalCount 1) -eq $FreefallCommit)) -and -not $NoFreefall) {
         # Freefall (MIT, github.com/walidboulanouar/freefall) is Jarvis's hands on the screen. Without it Jarvis still works.
         Say "        Adding Freefall, the helper that does jobs on the screen (about 100 MB)"
         $tmp = Join-Path $Runtime "ff"
@@ -81,9 +85,10 @@ try {
             if ($LASTEXITCODE -eq 0) { & $Uv pip install --python "$ff\env\Scripts\python.exe" --require-hashes -r "$ff\brain-lock-windows.txt" -q }
             $code = $LASTEXITCODE; $ErrorActionPreference = "Stop"
             if ($code -ne 0) { throw "its packages could not be installed" }
+            Set-Content -Path $ffMark -Value $FreefallCommit -Encoding ascii
         } catch {
             $ErrorActionPreference = "Stop"
-            Remove-Item -Recurse -Force "$ff" -ErrorAction SilentlyContinue
+            if (-not $ffHad) { Remove-Item -Recurse -Force "$ff" -ErrorAction SilentlyContinue }      # (one that was there before stays)
             Write-Host "  Freefall could not be added now ($($_.Exception.Message)). Run Install Jarvis.bat again later to add it." -ForegroundColor Yellow
         }
         Remove-Item -Recurse -Force $tmp, "$tmp.zip" -ErrorAction SilentlyContinue

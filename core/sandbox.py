@@ -9,7 +9,7 @@ What the sandbox enforces
 
 Honest limit: this stops mistakes and casual misbehaviour. It is NOT a security boundary against code that is
 written specifically to escape it. That is why running code still needs your approval."""
-import ast, datetime, os, shutil, subprocess, sys, tempfile, textwrap, time
+import ast, datetime, os, shutil, subprocess, sys, tempfile, textwrap, threading, time
 from core.config import ROOT, get
 
 WORKSPACE = os.path.join(ROOT, "workspace")
@@ -133,13 +133,27 @@ def run(script_path, folder, timeout=30, allow_network=False, args=(), memory_mb
                             stdin=subprocess.DEVNULL, creationflags=subprocess.CREATE_NO_WINDOW)
     job = _job_object(proc, memory_mb)
     timed_out = False
+    # read while it runs: a program that prints more than a few thousand letters waited for ever to get rid of them, and was called "too slow"
+    got = {"out": bytearray(), "err": bytearray()}
+
+    def drain(pipe, into):
+        for piece in iter(lambda: pipe.read1(65536), b""):
+            into += piece
+            if len(into) > 2_000_000:                        # only the end is shown: endless output does not fill the memory
+                del into[:-1_000_000]
+    readers = [threading.Thread(target=drain, args=a, daemon=True) for a in ((proc.stdout, got["out"]), (proc.stderr, got["err"]))]
+    for r in readers:
+        r.start()
     while proc.poll() is None:
         if time.time() - start > timeout or (cancel is not None and cancel.is_set()):
             timed_out = time.time() - start > timeout
             proc.kill()
             break
         time.sleep(0.05)
-    out, err = proc.communicate()
+    proc.wait()
+    for r in readers:
+        r.join(5)
+    out, err = bytes(got["out"]), bytes(got["err"])
     if job is not None:
         try:
             import win32api

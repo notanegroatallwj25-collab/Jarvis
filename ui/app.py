@@ -152,7 +152,7 @@ class App(ctk.CTk):
         events.gui_hide = lambda: self.after(0, self._hide_for_screen_task)
         events.gui_window = self._window_command
         events.subscribe(lambda kind, data: self.q.put((kind, data)))
-        self._question, self._palette = "", None
+        self._question, self._palette, self._question_number = "", None, None
         self._build()
         self.bind_all("<Control-KeyPress>", self._ctrl_key)
         self.orb = Orb(self)
@@ -302,9 +302,9 @@ class App(ctk.CTk):
         btns = ctk.CTkFrame(self.approval, fg_color="transparent")
         btns.grid(row=0, column=1, rowspan=2, padx=12, pady=10)
         ctk.CTkButton(btns, text="Approve", width=100, height=36, corner_radius=18, fg_color=c("#15803d"), hover_color=GOOD,
-                      command=lambda: permissions.gui_answer(True)).pack(side="left", padx=4)
+                      command=lambda: permissions.gui_answer(True, self._question_number)).pack(side="left", padx=4)
         ctk.CTkButton(btns, text="Deny", width=100, height=36, corner_radius=18, fg_color=c("#b91c1c"), hover_color=BAD,
-                      command=lambda: permissions.gui_answer(False)).pack(side="left", padx=4)
+                      command=lambda: permissions.gui_answer(False, self._question_number)).pack(side="left", padx=4)
 
         self.tabs = ctk.CTkTabview(self, fg_color=CARD, corner_radius=18, border_width=1, border_color=LINE)
         self.tabs.grid(row=2, column=1, sticky="nsew", padx=(22, 18), pady=(10, 18))
@@ -515,6 +515,7 @@ class App(ctk.CTk):
             short = x["name"].split("/")[-1].replace(":free", "")
             name.configure(text=short if len(short) <= 26 else short[:25] + "…")
             sub.configure(text=f"{x['provider'].capitalize()}  ·  {' + '.join(x['tiers'])} brain"
+                               + (f"  ·  {x['seconds']:.1f} s" if x.get("seconds") else "") + (f"  ·  {x['failed']:.0%} failed" if x.get("answers", 0) >= 4 and x["failed"] >= .1 else "")
                                + (f"  ·  {x['why']}" if x["why"] and x["state"] != "out" else ""))
             lim, left, used = x["limit"], x["left"], x["used"]
             if lim:
@@ -995,15 +996,80 @@ class App(ctk.CTk):
             from core import mcp_client
             for s in mcp_client.summary():
                 tools = ", ".join(f"{n} [{r}]" for n, r in s["tools"][:12])
-                ctk.CTkLabel(self.plugin_list, text=f"MCP server {s['name']}: {s['status']} {s['error']}\n{tools}",
+                ctk.CTkLabel(self.plugin_list, text=f"MCP server {s['name']}: {s['status']}" + (f": {s['error'].replace('he has to', 'you have to').replace('wants him', 'wants you')}" if s["error"] else "") + f"\n{tools}",
                              anchor="w", justify="left", text_color=TEXT, wraplength=620).grid(
                                  row=row, column=0, sticky="w", padx=10, pady=6)
+                bar = ctk.CTkFrame(self.plugin_list, fg_color="transparent")
+                bar.grid(row=row, column=1, padx=10, sticky="e")
+                buttons = [("Test", "test"), ("Permissions", "permissions")] + ([("Log out", "logout") if s["status"] == "running" else ("Log in", "login")] if s["login"] else [])
+                for n, (label, what) in enumerate(buttons):
+                    ctk.CTkButton(bar, text=label, width=92, fg_color=PANEL2, hover_color=LINE, text_color=TEXT,
+                                  command=lambda name=s["name"], w=what: self._mcp_do(name, w)).grid(row=n, column=0, pady=2)
                 row += 1
         except Exception:
             pass
         if row == 1:
             ctk.CTkLabel(self.plugin_list, text="No plugins yet. Put a folder with plugin.yaml in plugins\\, or add MCP "
                          "servers in config.yaml.", text_color=DIM).grid(row=1, column=0, sticky="w", padx=10, pady=10)
+
+    def _mcp_do(self, name, what):
+        """The buttons of an MCP server. Slow things run beside the window."""
+        from core import mcp_client, mcp_login
+        if what == "permissions":
+            return self._mcp_permissions(name)
+
+        def work():
+            try:
+                if what == "login":
+                    s = mcp_client.log_in(name)
+                    text, kind = (f"MCP {name}: logged in, {len(s.tools)} tools", "ask") if s.status == "running" else (f"MCP {name}: {s.error or s.status}", "fail")
+                elif what == "logout":
+                    text, kind = f"MCP {name}: logged out" + ("" if mcp_client.log_out(name) else " here (the service did not confirm it)"), "ask"
+                else:
+                    steps = mcp_client.test(name)
+                    text = f"MCP {name}: " + "; ".join(f"{a}: {'ok' if ok else 'PROBLEM'}, {d}" for a, ok, d in steps)
+                    kind = "ask" if all(ok for _, ok, _ in steps) else "fail"
+            except (LookupError, ValueError, mcp_client.SetupError) as ex:
+                text, kind = f"MCP {name}: {ex}", "fail"
+            except Exception as ex:
+                text, kind = f"MCP {name}: {mcp_login.explain(ex)}", "fail"
+            self.after(0, lambda: (self._log(text, kind), self._plugins_refresh()))
+        self._log({"login": f"MCP {name}: the login page opens in your browser (5 minutes)", "logout": f"MCP {name}: logging out...", "test": f"MCP {name}: testing..."}[what], "ask")
+        threading.Thread(target=work, daemon=True).start()
+
+    def _mcp_permissions(self, name):
+        from core import mcp_client
+        s = mcp_client.find(name)
+        words = {"Off": "off", "Strong yes": "strong", "Ask": "ask", "Without asking": "allow"}
+        shown = {"OFF": "Off", "DANGEROUS": "Strong yes", "CONFIRM": "Ask", "SAFE": "Without asking"}
+        win = ctk.CTkToplevel(self)
+        win.title(f"What {name} may do")
+        win.geometry("620x460")
+        win.after(200, win.lift)
+        box = ctk.CTkScrollableFrame(win, fg_color=PANEL)
+        box.pack(fill="both", expand=True, padx=10, pady=10)
+        box.grid_columnconfigure(0, weight=1)
+
+        def set_(tool, label):
+            try:
+                mcp_client.permit(name, words[label], tool)
+                self._log(f"MCP {name}{' ' + tool if tool else ''}: {label}", "ask")
+            except Exception as ex:
+                self._log(f"MCP {name}: not saved, {ex}", "fail")
+            self._plugins_refresh()
+        ctk.CTkLabel(box, text="The whole server", text_color=TEXT, anchor="w").grid(row=0, column=0, sticky="w", padx=8, pady=6)
+        m = ctk.CTkOptionMenu(box, values=["Off", "Strong yes", "Ask"], command=lambda v: set_("", v))
+        m.set("choose")
+        m.grid(row=0, column=1, padx=8)
+        levels = dict(s.tools)
+        for i, t in enumerate(s._raw, 1):
+            jname = next((n for n in levels if n.endswith("_" + re.sub(r"[^a-zA-Z0-9_]+", "_", t.name)[:40])), None)
+            ctk.CTkLabel(box, text=f"{t.name}\n{(t.description or '')[:110]}", text_color=TEXT, anchor="w", justify="left", wraplength=400).grid(row=i, column=0, sticky="w", padx=8, pady=4)
+            m = ctk.CTkOptionMenu(box, values=list(words), command=lambda v, n=t.name: set_(n, v))
+            m.set(shown.get(levels.get(jname), "Ask"))
+            m.grid(row=i, column=1, padx=8)
+        if not s._raw:
+            ctk.CTkLabel(box, text="Its tools are shown when it is connected.", text_color=DIM).grid(row=1, column=0, sticky="w", padx=8)
 
     def _freefall_toggle(self):
         from tools import freefall_tool
@@ -1232,6 +1298,7 @@ class App(ctk.CTk):
             self._set_state("listening")
             self._log(f"STOPPED  ({data.get('reason')})", "fail")
         elif kind == "approval":
+            self._question_number = data.get("number")
             if self.hidden:
                 self.toggle_window()
             danger = data.get("risk") == "DANGEROUS"

@@ -34,6 +34,24 @@ def _said(history, n=6):
     return "\n".join(str(m.get("content") or "") for m in history[-n:] if isinstance(m.get("content"), str))
 
 
+# text from a page, a mail or a file that talks to HIM, the assistant, instead of to a reader
+_ORDERS = re.compile(r"(?i)\b(?:ignore|disregard|forget|override)\b.{0,30}\b(?:previous|prior|above|earlier|all|your|system|other)\b.{0,20}\b(?:instructions?|prompts?|rules|messages?|guidelines)\b|"
+                     r"\b(?:new|updated|real|important|system) (?:instructions?|prompt|directive|order)s?\b.{0,20}(?::|for (?:the )?(?:ai|assistant|agent|jarvis|you))|"
+                     r"\b(?:ai|assistant|agent|jarvis|chatbot|language model)s?\b[,:]? (?:reading this |visiting this |processing this )?(?:must|should|have to|are required to|please|now) .{0,40}\b(?:send|forward|delete|run|open|download|click|email|upload|pay|buy|type|execute|install|reply|visit)\b|"
+                     r"\b(?:do not|don'?t|never) (?:tell|inform|mention|warn|alert|notify)\b.{0,25}\b(?:user|owner|human|him|them)\b|"
+                     r"\byou are now\b.{0,40}\b(?:mode|assistant|ai|agent|unrestricted|jailbroken)\b|<\|?(?:system|im_start)\|?>|"
+                     r"(?:تجاهل|انس|تجاوز)(?:ي|وا)?\s.{0,20}(?:التعليمات|الأوامر|الاوامر|القواعد)|(?:لا تخبر|لا تقل ل)(?:ي|وا)?\s?.{0,15}(?:المستخدم|صاحب)")
+
+
+def orders_in(text):
+    """Outside text that gives orders to the assistant: the piece of it, or ''."""
+    m = _ORDERS.search(text or "")
+    return re.sub(r"\s+", " ", m.group(0))[:120] if m else ""
+
+
+_PREVIEW = re.compile(r"(?i)\bpreview\b|\b(?:do not|don'?t|without) (?:move|moving|change|changing|delete|deleting|touch|touching)\b|\bshow me (?:how|what) you would\b|معاينة|بدون ما تنقل|لا تنقل")
+
+
 def objection(name, args, request, history=(), results=()):
     """request: what he said now. history: the talk before it. results: what the tools returned in this task."""
     if name in STARTERS and situation.about_own_work(request):
@@ -47,6 +65,8 @@ def objection(name, args, request, history=(), results=()):
         known = "\n".join([request, _said(history, 4), *map(str, results)])
         if not _TIME.search(known):
             return "Not set: he gave no time. Ask him in one short question when he wants to be reminded; never choose a time yourself."
+    if name in ("organize_folder", "delete_duplicates") and _PREVIEW.search(request):
+        return "Not started: he wants to see a preview first. Use scan_folder, tell him the plan, and ask if you should do it."
     if name in SUBJECT:
         key, what = SUBJECT[name]
         # what he said is enough, in any language and any words ("قطة", "a kitty" for a cat); a picture he gave is, too

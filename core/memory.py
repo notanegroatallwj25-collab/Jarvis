@@ -89,6 +89,11 @@ def _load():
     return _model
 
 
+def load():
+    """Load the model for meaning now. False when it is not available."""
+    return _load() is not None
+
+
 def ready():
     return _model is not None
 

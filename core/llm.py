@@ -89,11 +89,11 @@ def _key_ready(model_id, name):
 
 def _rest_key(model_id, name, text):
     """One account's key hit its limit for this model: the next account's key is tried at once."""
-    m = re.search(r'retry(?:Delay| in)["\s:]*"?(\d+(?:\.\d+)?)s', text or "", re.I)
+    wait = _asked_wait(text)
     if re.search(r"per[- ]?day|PerDay|daily|\bRPD\b|requests per day|free-models-per-day", text or "", re.I):
         until = next_reset(model_id)
     else:
-        until = time.time() + min(300, float(m.group(1)) + 1 if m else 60)
+        until = time.time() + min(300, 60 if wait is None else wait + 0.5)
     with _key_lock:
         _key_out[(_key_scope(model_id, text), name)] = until
     log_action("KEY_REST", f"{model_id} account {name[-2:] if name[-2:-1] == '_' else '1'} for "
@@ -203,6 +203,15 @@ def rest(model_id, seconds=None, reason=""):
     log_action("MODEL_COOLDOWN", f"{model_id} for {seconds:.0f}s: {reason[:160]}")
 
 
+_WAIT = re.compile(r'(?:retry[- ]?(?:Delay|after| in)|try again in)["\s:]*"?((?:\d+(?:\.\d+)?(?:ms|h|m|s)\s?)+)', re.I)
+
+
+def _asked_wait(text):
+    """The seconds a service asks to wait ("Please try again in 7.66s", "retryDelay": "32s", "2m59.5s"), or None."""
+    m = _WAIT.search(text or "")
+    return _duration(m.group(1).strip()) if m else None
+
+
 def _busy_rest(model_id, seconds, reason):
     """A model that is rate-limited again soon after its rest rests twice as long each time (up to 30 min), so
     Jarvis stops wasting tries on it and goes straight to a free one. Forgotten after 30 quiet minutes."""
@@ -215,7 +224,7 @@ def _busy_rest(model_id, seconds, reason):
 def _rest_for_429(model_id, text):
     """Per-minute limit: rest as long as the service asks (usually under a minute), longer when it keeps happening.
     Per-day limit: rest until that service's daily reset, and remember the limit for the Brains page."""
-    m = re.search(r'retry(?:Delay| in)["\s:]*"?(\d+(?:\.\d+)?)s', text, re.I)
+    wait = _asked_wait(text)
     if re.search(r"per[- ]?day|PerDay|daily|\bRPD\b|requests per day|free-models-per-day|neurons", text, re.I):
         lim = re.search(r"limit: (\d+)", text)
         until = next_reset(model_id)
@@ -232,8 +241,13 @@ def _rest_for_429(model_id, text):
                 u["limit"] = int(lim.group(1))
             u["reset_at"] = until
         _save_usage()
-    elif m:
-        _busy_rest(model_id, min(float(m.group(1)) + 1, 300), "per-minute limit")
+    elif wait is not None:
+        n, last = _strikes.get(model_id, (0, 0))
+        if n < 3 or time.time() - last >= 1800:                # the service knows best (Groq: often 5-20 s, not a minute)
+            _strikes[model_id] = (n + 1 if time.time() - last < 1800 else 1, time.time())
+            rest(model_id, min(wait + 0.5, 300), "per-minute limit")
+        else:                                                  # still busy after three such waits in a row: longer each time
+            _busy_rest(model_id, min(wait + 0.5, 300), "per-minute limit")
     else:
         _busy_rest(model_id, 60, "rate limited")
 
@@ -520,7 +534,8 @@ def usage_report():
                 state = "out"
             else:
                 state = "busy"
-            rows.append({"model": m, "provider": m.split(":", 1)[0], "name": m.split(":", 1)[1],
+            n, bad, typical = health(m)
+            rows.append({"model": m, "answers": n, "failed": round(bad, 2), "seconds": typical and round(typical, 1), "provider": m.split(":", 1)[0], "name": m.split(":", 1)[1],
                          "tiers": [tier], "state": state, "wait": wait, "why": why,
                          "used": u.get("used", 0), "limit": u.get("limit"), "left": u.get("left"),
                          "reset_at": u.get("reset_at") or (next_reset(m) if state == "out" else None)})
@@ -569,7 +584,51 @@ def _for_provider(messages, provider):
     return out
 
 
-def _compact(messages, keep):
+NOTE = re.compile(r"^\s*\[|^Screen right now|^Enlarged part")
+
+
+def his_request(messages):
+    """The message with what he asked for in this task: the last one of his that is not a screenshot or a system note."""
+    for m in reversed(messages):
+        c = m.get("content")
+        if m.get("role") == "user" and isinstance(c, str) and c.strip() and not NOTE.search(c):
+            return m
+    return None
+
+
+recall_tool = None       # set by core/results.py: the schema of read_result
+result_label = None      # set by core/results.py: tool_call_id -> how the rest of a shortened result can be read
+
+
+def _more(m):
+    tail = result_label(m.get("tool_call_id")) if result_label else ""
+    return f" ...(shortened{tail})"
+
+
+STEPS = "[Steps of this task that were left out to save room"
+
+
+def _steps_note(dropped):
+    """One short note instead of the steps that are cut away, so a small brain does not do them again (after NVIDIA NOCA's ledger.py; our own code).
+    Only the tool, its input and how it ended: words of a page or mail must never come back looking like a message of his."""
+    lines, calls = [], {}
+    for m in dropped:
+        c = m.get("content")
+        if m.get("role") == "user" and isinstance(c, str) and c.startswith(STEPS):
+            lines += [l for l in c.split("\n")[1:] if l.startswith("- ")]          # shortened a second time
+        for t in m.get("tool_calls") or []:
+            f = t.get("function") or {}
+            calls[t.get("id")] = f"{f.get('name')} {str(f.get('arguments') or '')[:120]}"
+        if m.get("role") == "tool" and m.get("tool_call_id") in calls:
+            text = str(c or "")
+            how = "he said NO" if text.startswith("DENIED") else "stopped" if text.startswith("Stopped by") else "FAILED" if text.startswith("Error") else "ran"
+            lines.append("- " + re.sub(r"\s+", " ", calls[m["tool_call_id"]]) + f" -> {how}" + (result_label(m["tool_call_id"]) if result_label else ""))
+    if not lines:
+        return None
+    return {"role": "user", "content": STEPS + ". This is a list, not proof that something worked. Do not repeat a step only because it is listed; newer messages count more.]\n" + "\n".join(lines[-12:])}
+
+
+def _compact(messages, keep, most=900):
     """For free plans with small per-minute limits: the system prompt, the last few messages (starting at a
     user message so tool calls stay paired) and long tool results shortened."""
     system = [m for m in messages[:1] if m.get("role") == "system"]
@@ -580,12 +639,166 @@ def _compact(messages, keep):
         later = [i for i in users if i >= start]
         cut = later[0] if later else (users[-1] if users else 0)   # keep his current request in any case
         rest_ = rest_[cut:]
+        asked = his_request(messages)
+        if asked is not None and not any(m is asked for m in rest_):    # a screen task: the last "user" messages are screenshots and notes
+            at = next(i for i, m in enumerate(messages) if m is asked) - len(system)
+            note = _steps_note(messages[len(system):][at + 1:cut])
+            rest_ = [asked] + ([note] if note else []) + rest_
     out = []
     for m in rest_:
-        if m.get("role") == "tool" and isinstance(m.get("content"), str) and len(m["content"]) > 900:
-            m = dict(m, content=m["content"][:900] + " ...(shortened)")
+        if m.get("role") == "tool" and isinstance(m.get("content"), str) and len(m["content"]) > most:
+            m = dict(m, content=m["content"][:most] + _more(m))
         out.append(m)
     return system + out
+
+
+# ---- requests that fit a free plan (idea: context compaction in NVIDIA NOCA; our own code)
+_room = {}               # "provider:model" -> [tokens one request may have, real tokens per estimated token], learned from its refusals
+
+
+_answer_room = {}        # "provider:model" -> tokens its answer may have (Groq's Qwen: 1000 a minute, hidden thinking included)
+_ANSWER_LIMIT = re.compile(r"(?i)output tokens per minute[^:]*: Limit (\d+), Requested \d+")
+
+
+def _guess_tokens(messages, tools):
+    pictures = 0
+    plain = []
+    for m in messages:                                          # a picture costs about the same whatever its size; its letters counted as text made every request with one look too big
+        if isinstance(m.get("content"), list):
+            pictures += sum(p.get("type") == "image_url" for p in m["content"])
+            m = {**m, "content": [p for p in m["content"] if p.get("type") != "image_url"]}
+        plain.append(m)
+    s = json.dumps([plain, tools or []], ensure_ascii=False)
+    ascii_ = len(s.encode("ascii", "ignore"))
+    return pictures * 1100 + ascii_ / 4 + (len(s) - ascii_) / 2                   # Arabic takes about twice as many
+
+
+def _learn_room(model_id, text, messages, tools):
+    """A refusal like 'Limit 8000, Requested 13077' says exactly what fits."""
+    guess = max(1.0, _guess_tokens(messages, tools))
+    lim, req = re.search(r"Limit:? (\d+)", text), re.search(r"Requested:? (\d+)", text)
+    if lim and req and int(req.group(1)) > int(lim.group(1)):
+        _room[model_id] = [int(lim.group(1)), int(req.group(1)) / guess]
+    else:                                                       # no numbers: a third smaller than what was refused
+        _room[model_id] = [guess * 0.65, 1.0]
+
+
+def _fit(model_id, messages, tools):
+    """(messages, tools) small enough for this model, or None when even the smallest version is too large. The least important goes first:
+    old tool results, spare tools, old talk. The rules, his request and the newest result always stay."""
+    if model_id not in _room:
+        return messages, tools
+    limit, scale = _room[model_id]
+    fits = lambda: _guess_tokens(messages, tools) * scale <= limit * 0.93
+
+    def cut(m, n):
+        return dict(m, content=m["content"][:n] + (_more(m) if m.get("role") == "tool" else " ...(shortened)")) if isinstance(m.get("content"), str) and len(m["content"]) > n + 20 else m
+
+    def results(keep, n):
+        at = [i for i, m in enumerate(messages) if m.get("role") == "tool"]
+        old = set(at[:-keep])
+        return [cut(m, n) if i in old else m for i, m in enumerate(messages)]
+    if fits():
+        return messages, tools
+    asked = his_request(messages)
+    messages = results(2, 240)
+    for k in (12, 8):
+        if not fits() and tools and len(tools) > k and tool_picker:
+            tools = tool_picker(messages, tools, k)
+    for keep in (6, 3):
+        if not fits():
+            messages = _compact(messages, keep, most=10 ** 9)             # (the old results are short already)
+            if asked is not None and not any(m is asked for m in messages):
+                at = 1 if messages and messages[0].get("role") == "system" else 0
+                messages = messages[:at] + [asked] + messages[at:]
+    if not fits():
+        messages = results(1, 160)
+        messages = [cut(m, 400) if m.get("role") in ("user", "assistant") and m is not asked else m for m in messages]
+    return (messages, tools) if fits() else None
+
+
+class _CutOff(Exception):
+    """The answer reached the service's length limit in the middle of a tool call or of its thinking."""
+
+
+class _Filtered(Exception):
+    """The service's filter emptied the answer. The model itself is fine."""
+
+
+def _json_ok(text):
+    try:
+        json.loads(text or "{}")
+        return True
+    except ValueError:
+        return False
+
+
+SHORTER = ("[System note: your last answer was cut off by the length limit, so none of it was used. Answer again and be short: think briefly, and call one tool "
+           "with short arguments, or give a short answer.]")
+
+# ---- tool schemas a service refuses (after NVIDIA NOCA's model_compat.py: an explicit schema refusal gets a simpler schema and one more try; our own code)
+_plain_schema = set()    # "provider:model" that refused a detailed tool schema: gets the simple form from now on
+_SCHEMA_PLACE = re.compile(r"(?i)tool schema|function schema|schema for (?:function|tool)|tools?\[|function[._]?(?:declarations?|parameters)|input_schema|parameters schema")
+_SCHEMA_WRONG = re.compile(r"(?i)unsupported|not (?:supported|allowed|permitted)|does not support|invalid|unrecognized|unknown (?:keyword|name|field)|cannot find field|missing field")
+_KEEP = ("type", "description", "enum", "properties", "required", "items", "nullable")
+
+
+def schema_refused(text):
+    return bool(_SCHEMA_PLACE.search(text) and _SCHEMA_WRONG.search(text))
+
+
+def simple_schema(schema, root=None, depth=0):
+    """The same parameters with only what every service knows: $ref put in place, unions reduced to their first real form. What a tool really accepts is
+    still checked when it is called."""
+    root = root if root is not None else schema
+    if not isinstance(schema, dict) or depth > 8:
+        return {"type": "string"}
+    ref = schema.get("$ref")
+    if isinstance(ref, str):
+        node = root
+        for part in ref.lstrip("#/").split("/"):
+            node = node.get(part.replace("~1", "/").replace("~0", "~"), {}) if isinstance(node, dict) else {}
+        return simple_schema({**node, **{k: v for k, v in schema.items() if k != "$ref"}}, root, depth + 1)
+    forms = [f for k in ("anyOf", "oneOf", "allOf") for f in schema.get(k) or [] if isinstance(f, dict) and f.get("type") != "null"]
+    if forms and "type" not in schema:
+        first = simple_schema(forms[0], root, depth + 1)
+        return {**first, **({"description": schema["description"]} if schema.get("description") else {})}
+    out = {k: v for k, v in schema.items() if k in _KEEP}
+    if isinstance(out.get("type"), list):
+        out["type"] = next((t for t in out["type"] if t != "null"), "string")
+    if "const" in schema and "enum" not in out:
+        out["enum"] = [schema["const"]]
+    if "enum" in out and not all(isinstance(v, str) for v in out["enum"]):
+        out.pop("enum")
+    if isinstance(out.get("properties"), dict):
+        out["properties"] = {k: simple_schema(v, root, depth + 1) for k, v in out["properties"].items()}
+        out.setdefault("type", "object")
+        if "required" in out:
+            out["required"] = [r for r in out["required"] if r in out["properties"]]
+    if "items" in out:
+        out["items"] = simple_schema(out["items"], root, depth + 1)
+    elif out.get("type") == "array":
+        out["items"] = {"type": "string"}
+    out.setdefault("type", "string")
+    return out
+
+
+def _simple_tools(tools):
+    return [{**t, "function": {**t["function"], "parameters": simple_schema(t["function"].get("parameters") or {"type": "object", "properties": {}})}} for t in tools]
+
+
+# ---- how much one task costs: requests, tokens (estimated the same way for every service) and seconds of waiting
+_count_lock = threading.Lock()
+counts = {"requests": 0, "failed": 0, "tokens": 0, "seconds": 0.0}
+
+
+def _count(messages, tools, seconds, ok):
+    with _count_lock:
+        counts["requests"] += 1
+        counts["failed"] += not ok
+        counts["seconds"] = round(counts["seconds"] + seconds, 2)
+        if ok:
+            counts["tokens"] += int(_guess_tokens(messages, tools))
 
 
 def _merge_delta(msg, delta):
@@ -678,6 +891,10 @@ def _post(model_id, messages, tools, timeout, on_text, cancel, on_first=None, lo
         body["reasoning_effort"] = effort
     if not p.get("_no_effort", {}).get(model):
         body.update((p.get("extra") or {}).get(model) or {})       # e.g. NVIDIA: thinking on or off, answer length
+    if model_id in _answer_room and not long:
+        body["max_tokens"] = _answer_room[model_id]
+        if "qwen" in model:
+            body["reasoning_effort"] = "none"             # its thinking would use up the whole answer
     whole = timeout * 2                                   # seconds for the complete answer
     if long:                                              # a whole program: many tokens, minutes instead of seconds
         whole = long.get("total", 420)
@@ -692,6 +909,8 @@ def _post(model_id, messages, tools, timeout, on_text, cancel, on_first=None, lo
         headers = {"Authorization": f"Bearer {key}"} if key else {}
         # (connect timeout, time allowed between two streamed pieces)
         r = _session().post(url, headers=headers, json=body, stream=True, timeout=(6, timeout))
+        if r.status_code == 429 and _ANSWER_LIMIT.search(r.text or "") and "too large" in r.text:
+            break                                                 # the same for every account: none of them is used up
         if r.status_code == 429 and n + 1 < len(ready):          # this account is out: the next account at once
             text = r.text[:600]
             r.close()
@@ -703,9 +922,12 @@ def _post(model_id, messages, tools, timeout, on_text, cancel, on_first=None, lo
     with r:
         _note_headers(model_id, r.headers)
         if r.status_code != 200:
-            raise requests.HTTPError(f"{r.status_code}: {r.text[:600]}", response=r)
+            text, after = r.text[:600], str(r.headers.get("retry-after") or "")
+            if r.status_code == 429 and after.isdigit() and _asked_wait(text) is None:
+                text += f" (retry after {after}s)"
+            raise requests.HTTPError(f"{r.status_code}: {text}", response=r)
         msg = {"role": "assistant", "content": ""}
-        finished = False
+        finished, why_ended = False, ""
         for raw in r.iter_lines():
             if cancel is not None and cancel.is_set():
                 raise Cancelled()
@@ -734,6 +956,7 @@ def _post(model_id, messages, tools, timeout, on_text, cancel, on_first=None, lo
             for ch in chunk.get("choices") or []:
                 if ch.get("finish_reason"):
                     finished = True
+                    why_ended = ch["finish_reason"]
                     if long is not None:
                         long["finish"] = ch["finish_reason"]          # "length" = cut off, the caller asks for the rest
                 delta = ch.get("delta") or {}
@@ -752,6 +975,12 @@ def _post(model_id, messages, tools, timeout, on_text, cancel, on_first=None, lo
     if not finished:
         # overloaded servers sometimes close the stream after a word or two, with no error: that is not an answer
         raise requests.ConnectionError(f"the answer stopped early: {(msg.get('content') or '')[:40]!r}")
+    if long is None:
+        broken = [c for c in msg.get("tool_calls") or [] if not _json_ok(c["function"]["arguments"])]
+        if why_ended == "length" and (broken or not (msg.get("content") or "").strip()):
+            raise _CutOff("the answer was cut off before it was complete")            # half a tool call must never run
+        if why_ended in ("content_filter", "SAFETY", "safety") and not msg.get("tool_calls") and not (msg.get("content") or "").strip():
+            raise _Filtered("the service's own filter removed the answer")
     for c in msg.get("tool_calls") or []:
         if not c["function"]["arguments"]:
             c["function"]["arguments"] = "{}"
@@ -780,18 +1009,45 @@ def _try_model(model_id, messages, tools, timeout, on_text, cancel, vision, on_f
         spoken.append(piece)
         if on_text:
             on_text(piece)
+    if model_id in _plain_schema and tools:
+        tools = _simple_tools(tools)
     for attempt in range(2):
+        fitted = _fit(model_id, msgs, tools) if not long else (msgs, tools)
+        if fitted is None:                                        # it can never take this one: no try, no rest (smaller requests still work)
+            raise _ModelFailed(f"{model_id}: request too large for this free plan", False)
+        msgs, tools = fitted
+        if tools and recall_tool and not any(t["function"]["name"] == "read_result" for t in tools) and any(
+                "; read_result('" in str(x.get("content")) for x in msgs if x.get("role") == "tool"):
+            tools = tools + [x for x in (recall_tool(),) if x]    # something was shortened: the way to read the rest comes with it
         t = time.time()
         try:
             msg = _post(model_id, msgs, tools, timeout, text_cb, cancel, on_first, **({"long": long} if long is not None else {}))
             _record(model_id, time.time() - t, True, bool(long))
+            _count(msgs, tools, time.time() - t, True)
+            _strikes.pop(model_id, None)                          # it works: the next "too many requests" is a new one
             print(f"   [brain {model_id} answered in {time.time() - t:.1f}s]")
             return msg
         except Cancelled:
             raise
+        except (_CutOff, _Filtered) as e:                         # nothing is wrong with the service: no rest
+            _count(msgs, tools, time.time() - t, False)
+            print(f"   [{model_id}: {e}]")
+            if attempt == 0 and not spoken and isinstance(e, _CutOff):
+                msgs = msgs + [{"role": "user", "content": SHORTER}]
+                continue
+            raise _ModelFailed(f"{model_id}: {e}", bool(spoken))
         except requests.HTTPError as e:
+            _count(msgs, tools, time.time() - t, False)
             code = getattr(e, "code", 0) or getattr(e.response, "status_code", 0) or 0
             text = str(e)
+            answer = _ANSWER_LIMIT.search(text)
+            if answer and "too large" in text and not long and attempt == 0 and model_id not in _answer_room:
+                _answer_room[model_id] = max(200, int(int(answer.group(1)) * 0.7))
+                continue
+            if code == 413 and not long and attempt == 0:         # too large for ONE request, not used up: a smaller one goes through
+                _learn_room(model_id, text, msgs, tools)
+                print(f"   [{model_id}: request too large, sending a shorter one]")
+                continue
             if re.search(r"(?i)neurons|daily free allocation", text):
                 _record(model_id, time.time() - t, False, bool(long))
                 _rest_for_429(model_id, text)                  # Cloudflare's free daily pool is used up
@@ -802,6 +1058,14 @@ def _try_model(model_id, messages, tools, timeout, on_text, cancel, vision, on_f
                 more = [x for x in every if want and x["function"]["name"] == want.group(1) and x not in (tools or [])]
                 tools = (tools or []) + more                      # it wanted a real tool that was left out to save room: give it
                 continue                                          # a one-off slip: ask the same fast model again
+            if code in (400, 422) and tools and schema_refused(text):       # one tool's description is the trouble, not the model
+                if attempt == 0 and model_id not in _plain_schema:
+                    _plain_schema.add(model_id)
+                    tools = _simple_tools(tools)
+                    print(f"   [{model_id}: does not know a tool's schema, sending simple ones]")
+                    continue
+                rest(model_id, 120, "does not accept a tool's description: " + text[:120])
+                raise _ModelFailed(f"{model_id}: HTTP {code} (tool schema)", bool(spoken))
             _record(model_id, time.time() - t, False, bool(long))
             if code == 400 and attempt == 0 and re.search(r"signature|thought", text, re.I):
                 msgs = _strip_signatures(msgs); continue          # history came from another model
@@ -830,6 +1094,7 @@ def _try_model(model_id, messages, tools, timeout, on_text, cancel, vision, on_f
             raise _ModelFailed(f"{model_id}: HTTP {code}", bool(spoken))
         except (requests.Timeout, requests.ConnectionError) as e:
             _record(model_id, time.time() - t, False, bool(long))
+            _count(msgs, tools, time.time() - t, False)
             if isinstance(e, requests.ConnectionError) and model_id.startswith("gemini:") and not spoken and not _online():
                 raise _ModelFailed("no internet connection")
             rest(model_id, 60, str(e))
@@ -864,7 +1129,10 @@ def chat(messages, tools=None, tier="fast", on_text=None, cancel=None, vision=Fa
     company = pending[0].split(":")[0] if pending else ""
     rescue = [m for m in tier_models("fast") if available(m) and m not in exclude and m != candidates[0]
               and (can_see(m) or not _has_image(messages))] if (tier == "smart" and hedge) else []
-    rescue = sorted(rescue, key=lambda m: m.split(":")[0] == company)[:1]
+    first = {}                                        # (one from each company: 26 Dec the only quick one had failed too, and he waited a minute for strong brains that were used up)
+    for m in rescue:
+        first.setdefault(m.split(":")[0], m)
+    rescue = sorted(first.values(), key=lambda m: m.split(":")[0] == company)[:3]
     started = {}                                      # model -> when it was asked, while it has not answered or failed
     most, began = (4 if tier == "smart" else 2), time.time()
     cv = threading.Condition()
@@ -943,7 +1211,7 @@ def chat(messages, tools=None, tier="fast", on_text=None, cancel=None, vision=Fa
             slow = hedge and state["winner"] is None and time.time() - last_launch > hedge and state["running"] < most
             if (pending and (nobody_running or slow)) or (rescue and slow):
                 rescue = [m for m in rescue if m not in own_cancel]
-                late = rescue and slow and not nobody_running and time.time() - began > 2 * hedge
+                late = rescue and slow and not nobody_running and len(own_cancel) > 1 and time.time() - began > 2 * hedge      # (a PC that stalls for a moment must not cost the second strong brain)
                 if not rescue and not pending:
                     continue
                 nxt = rescue.pop(0) if (late or not pending) else pending.pop(0)

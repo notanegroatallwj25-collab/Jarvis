@@ -1,6 +1,6 @@
 """Tools the brain uses to organise itself: a visible plan, escalation to the smarter model, task status."""
 from core import tasks
-from core.tool_registry import tool
+from core.tool_registry import tool, ToolError
 
 
 @tool("update_plan", "Write or update the plan for a multi-step task. Call it first for tasks with more than two "
@@ -27,6 +27,11 @@ def update_plan(steps):
                 pass
         clean.append({"step": str(s.get("step", ""))[:200],
                       "status": st if st in ("todo", "doing", "done", "failed", "skipped") else "todo", "after": after})
+    old = (tasks.current or {}).get("plan") or []
+    same = [(s["step"], s["status"]) for s in old] == [(s["step"], s["status"]) for s in clean]
+    if same and any(s["status"] == "failed" for s in clean):          # (NVIDIA NOCA refuses an unchanged plan after a failure; so do we)
+        raise ToolError("this is the same plan as before, and a step of it failed. Change it: do the failed step in another way (other tool, other source), or mark it and "
+                        "what depends on it as skipped and tell him why.")
     tasks.set_plan(clean)
     done = sum(1 for s in clean if s["status"] == "done")
     warn = planner.check_plan(clean)
@@ -35,6 +40,17 @@ def update_plan(steps):
     return (f"Plan saved: {done} of {len(clean)} steps done."
             + (f" Ready to do now: step {', '.join(map(str, nxt[:3]))}." if nxt else "")
             + (" WARNING: " + " ".join(warn) if warn else ""))
+
+
+@tool("read_result", "Read more of an earlier tool result of this conversation that was shortened. Only for results marked with read_result('r..').",
+      {"name": {"type": "string", "description": "the name in the mark, e.g. r3"}, "page": {"type": "integer", "description": "which page (default 1)"},
+       "find": {"type": "string", "description": "optional: only the part around these words"}}, required=["name"], untrusted=True)
+def read_result(name, page=1, find=""):
+    from core import results
+    try:
+        return results.read(name, page, find)
+    except LookupError as e:
+        raise ToolError(str(e))
 
 
 @tool("find_tools", "You see only the tools that fit this request best; Jarvis has many more. When none of them can do what is needed, "

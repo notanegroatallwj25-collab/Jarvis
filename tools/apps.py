@@ -26,8 +26,8 @@ def _scan_start_menu():
                 found.setdefault(name, path)
     try:
         out = subprocess.run(["powershell", "-NoProfile", "-Command",
-                              "Get-StartApps | ForEach-Object { $_.Name + '|' + $_.AppID }"],
-                             capture_output=True, text=True, timeout=20, creationflags=subprocess.CREATE_NO_WINDOW).stdout
+                              "[Console]::OutputEncoding=[Text.Encoding]::UTF8; Get-StartApps | ForEach-Object { $_.Name + '|' + $_.AppID }"],
+                             capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=20, creationflags=subprocess.CREATE_NO_WINDOW).stdout
         for line in out.splitlines():
             if "|" in line:
                 name, appid = line.rsplit("|", 1)

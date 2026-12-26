@@ -31,8 +31,9 @@ def _state():
 
 def _save_state(s):
     os.makedirs(os.path.dirname(STATE), exist_ok=True)
-    with open(STATE, "w", encoding="utf-8") as f:
+    with open(STATE + ".new", "w", encoding="utf-8") as f:
         json.dump(s, f, indent=1)
+    os.replace(STATE + ".new", STATE)
 
 
 def _code_hash(folder, meta):

@@ -12,6 +12,7 @@ from core.tool_registry import tool, ToolError
 
 S = lambda d: {"type": "string", "description": d}
 PROFILE = os.path.join(ROOT, "data", "browser_profile")
+DOWNLOADS = os.path.join(os.path.expanduser("~"), "Downloads")
 SENSITIVE_FIELD = re.compile(r"password|passcode|card.?number|cc-|cvv|cvc|security.?code|iban|routing|pin\b|otp", re.I)
 MONEY_BUTTON = re.compile(r"\b(pay|buy|purchase|place (your )?order|checkout|check out|transfer|send money|donate|"
                           r"subscribe now|confirm payment)\b", re.I)
@@ -28,8 +29,11 @@ ELEMENTS_JS = r"""
     if (r.width < 2 || r.height < 2 || st.visibility === 'hidden' || st.display === 'none') continue;
     if (r.bottom < 0 || r.top > innerHeight * 3) continue;
     n += 1; e.setAttribute('data-jarvis-id', String(n));
-    const label = (e.getAttribute('aria-label') || e.innerText || e.value || e.placeholder || e.title || e.name || e.alt || '').trim().replace(/\s+/g, ' ').slice(0, 80);
+    const own = e.labels && e.labels[0] ? e.labels[0].innerText : '';
+    const label = (e.getAttribute('aria-label') || own || (e.tagName === 'SELECT' ? '' : e.innerText) || e.value || e.placeholder || e.title || e.name || e.alt || '').trim().replace(/\s+/g, ' ').slice(0, 80);
     out.push({id: n, tag: e.tagName.toLowerCase(), type: e.type || '', label: label,
+              options: e.tagName === 'SELECT' ? [...e.options].slice(0, 15).map(o => (o.selected ? '*' : '') + o.text.trim().slice(0, 40)) : [],
+              checked: e.type === 'checkbox' || e.type === 'radio' ? e.checked : null,
               name: e.name || '', auto: e.autocomplete || '', href: (e.href || '').slice(0, 100), inView: r.top >= 0 && r.top < innerHeight});
     if (n >= 150) break;
   }
@@ -44,6 +48,9 @@ class _Browser:
         self.q = queue.Queue()
         self.ctx = self.page = None
         self.elements = {}
+        self.came = []               # tabs that opened by themselves
+        self.notes = []              # what happened by itself: a new tab, a question of the page, a download
+        self.downloads = []          # [name, path or None, "saved" / "running" / "failed: ..."]
         threading.Thread(target=self._loop, daemon=True, name="browser").start()
 
     def _loop(self):
@@ -74,12 +81,39 @@ class _Browser:
             no_viewport=True, args=["--start-maximized", "--disable-blink-features=AutomationControlled"])
         self.ctx.on("close", lambda *_: setattr(self, "ctx", None))          # he closed the window: is_open() must know
         self.page = self.ctx.pages[0] if self.ctx.pages else self.ctx.new_page()
+        for p in self.ctx.pages:
+            self._watch(p)
+        self.ctx.on("page", self._new_tab)
+
+    def _new_tab(self, page):
+        self._watch(page)
+        self.came.append(page)                                   # _page() looks at it as soon as its address is known
+
+    def _watch(self, page):
+        page.on("dialog", self._dialog)
+        page.on("download", self._download)
+
+    def _dialog(self, d):
+        """alert(): seen and closed. A question ('Delete this?') is answered with Cancel: he decides that himself."""
+        try:
+            if d.type == "alert":
+                d.accept()
+            else:
+                d.dismiss()
+            self.notes.append(f"the page showed a message: '{d.message[:200]}'" + ("" if d.type == "alert" else " (I answered Cancel; he has to confirm that himself in the window)"))
+        except Exception:
+            pass
+
+    def _download(self, d):
+        """Without this, a file the page gives is deleted when the browser closes. Never opened, never over another file."""
+        self.downloads.append([d.suggested_filename, None, "running", d])
+        self.notes.append(f"a download started: {d.suggested_filename[:100]} (browser_downloads saves it and says when it is complete)")
 
     def run(self, fn, *args, timeout=60):
         box, done = {}, threading.Event()
         self.q.put((fn, args, box, done))
         if not done.wait(timeout):
-            raise ToolError("the browser did not respond in time")
+            raise ToolError("the browser did not respond in time.", uncertain=True)
         if "error" in box:
             raise box["error"]
         return box.get("result")
@@ -100,11 +134,42 @@ def B():
     return _b
 
 
+_INNER = re.compile(r"^(?:edge|chrome|devtools|extension|chrome-extension|chrome-error|view-source):", re.I)      # the browser's own pages, e.g. its list of downloads
+
+
+def _tabs(b):
+    return [p for p in b.ctx.pages if not _INNER.match(p.url or "")]
+
+
 def _page(b):
-    pages = b.ctx.pages
+    while b.came:                                                # a link opened a new tab: that is where it goes on
+        p = b.came.pop(0)
+        try:
+            if p.url in ("", "about:blank"):
+                p.wait_for_url(re.compile(r"^(?!about:blank$).+"), wait_until="commit", timeout=2500)
+        except Exception:
+            pass
+        if not p.is_closed() and not _INNER.match(p.url or ""):
+            b.page = p
+            b.notes.append("a new tab opened and is in front now")
+    pages = _tabs(b)
     if b.page not in pages:
         b.page = pages[-1] if pages else b.ctx.new_page()
     return b.page
+
+
+def _notes(b):
+    out, b.notes[:] = list(b.notes), []
+    return (" Note: " + "; ".join(out) + ".") if out else ""
+
+
+def _line(e):
+    extra = ""
+    if e.get("options"):
+        extra = " options (* = chosen now): " + " | ".join(e["options"])
+    if e.get("checked") is not None:
+        extra = " [on]" if e["checked"] else " [off]"
+    return f"[{e['id']}] {e['tag']}{('/' + e['type']) if e['type'] and e['tag'] != 'select' else ''} \"{e['label']}\"{extra}"
 
 
 def _snapshot(b, text_chars=1500, max_elements=60):
@@ -117,8 +182,10 @@ def _snapshot(b, text_chars=1500, max_elements=60):
     b.elements = {e["id"]: e for e in els}
     text = page.evaluate("() => document.body ? document.body.innerText : ''") or ""
     text = re.sub(r"\n\s*\n+", "\n", text).strip()
-    lines = [f"[{e['id']}] {e['tag']}{('/' + e['type']) if e['type'] else ''} \"{e['label']}\"" for e in els[:max_elements]]
-    return (f"Page: {page.title()} | {page.url}\nVisible text (start):\n{text[:text_chars]}\n\nElements you can use "
+    lines = [_line(e) for e in els[:max_elements]]
+    if len(els) > max_elements:
+        lines.append(f"... and {len(els) - max_elements} more (browser_elements shows them)")
+    return (f"Page: {page.title()} | {page.url}{_notes(b)}\nVisible text (start):\n{text[:text_chars]}\n\nElements you can use "
             f"(number, kind, label):\n" + "\n".join(lines))
 
 
@@ -151,7 +218,10 @@ def _target(b, target):
     if t.isdigit():
         if int(t) not in b.elements:
             raise ToolError(f"there is no element {t}; call browser_elements to see the current numbers")
-        return page.locator(f'[data-jarvis-id="{t}"]').first, b.elements[int(t)]
+        loc = page.locator(f'[data-jarvis-id="{t}"]')
+        if loc.count() == 0:                                     # numbers belong to the page they were read from
+            raise ToolError(f"number {t} is from an older state of the page and is not there any more. Call browser_elements for the current numbers")
+        return loc.first, b.elements[int(t)]
     loc = page.get_by_role("button", name=t).or_(page.get_by_role("link", name=t)).or_(page.get_by_text(t, exact=False))
     if loc.count() == 0:
         loc = page.get_by_placeholder(t).or_(page.get_by_label(t))
@@ -167,7 +237,7 @@ def _guard_page(b):
 
 @tool("browser_open", "Open a web page in Jarvis's automation browser (Edge with its own logged-in profile) and "
       "return its text and a numbered list of buttons/links/boxes to use with browser_click / browser_type.",
-      {"url": S("full address or site name")})
+      {"url": S("full address or site name")}, untrusted=True)
 def browser_open(url):
     u = url.strip()
     if not re.match(r"^https?://", u):
@@ -201,7 +271,7 @@ def browser_elements():
 
 @tool("browser_click", "Click an element in the automation browser: its number from the list, or its visible text.",
       {"target": S("element number, e.g. '7', or visible text")}, risk=CONFIRM, group="browser",
-      describe=lambda a: f"click '{a.get('target')}' in the browser")
+      untrusted=True, describe=lambda a: f"click '{a.get('target')}' in the browser")
 def browser_click(target):
     def go(b):
         _guard_page(b)
@@ -222,6 +292,8 @@ def browser_click(target):
         text_after = seen()
         if page.url != before:
             changed = "the page changed"
+        elif b.notes:
+            changed = "same page; see the note"
         elif text_before is not None and text_before == text_after:
             changed = "same page, and NOTHING on it changed: the click may not have worked - check before saying it did"
         else:
@@ -256,9 +328,9 @@ def browser_type(target, text, press_enter=False):
         if press_enter:
             loc.press("Enter")
             time.sleep(1.5)
-        ok = "Verified: the box now contains the text." if value == str(text) else "(could not read the box back)"
+        ok = "Verified: the box now contains the text." if value == str(text) else f"But the box now contains '{value[:80]}', not exactly that: check it." if value else "(could not read the box back)"
         page = _page(b)
-        return f"Typed into '{info.get('label') or target}'. {ok} Now: {page.title()} | {page.url}"
+        return f"Typed into '{info.get('label') or target}'. {ok} Now: {page.title()} | {page.url}{_notes(b)}"
     return B().run(go)
 
 
@@ -269,17 +341,140 @@ def browser_press(key):
         _guard_page(b)
         _page(b).keyboard.press(key)
         time.sleep(0.8)
-        return f"Pressed {key}. Now: {_page(b).title()} | {_page(b).url}"
+        return f"Pressed {key}. Now: {_page(b).title()} | {_page(b).url}{_notes(b)}"
     return B().run(go)
 
 
-@tool("browser_scroll", "Scroll the page in the automation browser.", {"direction": {"type": "string", "enum": ["up", "down"]}})
+@tool("browser_scroll", "Scroll the page in the automation browser.", {"direction": {"type": "string", "enum": ["up", "down"]}}, untrusted=True)
 def browser_scroll(direction):
     def go(b):
         _page(b).mouse.wheel(0, 900 if direction == "down" else -900)
         time.sleep(0.6)
-        return _snapshot(b, text_chars=800, max_elements=50)
+        at = _page(b).evaluate("() => { const h = document.documentElement.scrollHeight - innerHeight; return h < 4 ? 100 : Math.round(scrollY / h * 100) }")
+        return f"{at}% of the way down." + (" That is the end of the page.\n" if at >= 99 else "\n") + _snapshot(b, text_chars=800, max_elements=50)
     return B().run(go)
+
+
+@tool("browser_find", "Find words on the page in the automation browser, scroll there and read the text around them.", {"text": S("the words to find")}, untrusted=True)
+def browser_find(text):
+    def go(b):
+        page = _page(b)
+        loc = page.get_by_text(text, exact=False)
+        n = loc.count()
+        shown = next((loc.nth(i) for i in range(min(n, 20)) if loc.nth(i).is_visible()), None)
+        if shown is None:
+            raise ToolError(f"'{text}' is not on this page" + (" where it can be seen" if n else "") + ". Try other words or browser_read.")
+        shown.scroll_into_view_if_needed(timeout=5000)
+        around = shown.evaluate("e => { let x = e; while (x.parentElement && (x.innerText || '').length < 300) x = x.parentElement; return x.innerText || '' }")
+        at = max(0, around.lower().find(text.lower()) - 500)
+        return f"Found '{text}' ({n} place{'s' if n != 1 else ''}). Around the first one:\n{around[at:at + 1500]}"
+    return B().run(go)
+
+
+@tool("browser_go", "Go back, go forward or reload the page in the automation browser.", {"where": {"type": "string", "enum": ["back", "forward", "reload"]}}, untrusted=True)
+def browser_go(where):
+    def go(b):
+        page = _page(b)
+        was = page.url
+        if where == "reload":
+            page.reload(wait_until="domcontentloaded", timeout=30000)
+        else:
+            (page.go_back if where == "back" else page.go_forward)(wait_until="domcontentloaded", timeout=30000)
+            if page.url == was:
+                raise ToolError(f"there is no page to go {where} to")
+        return _snapshot(b, text_chars=800)
+    return B().run(go)
+
+
+@tool("browser_tabs", "The tabs of the automation browser: list them, switch to one, or close one.",
+      {"action": {"type": "string", "enum": ["list", "switch", "close"]}, "number": {"type": "integer", "description": "which tab, from the list (for switch and close)"}},
+      required=["action"], risk=CONFIRM, group="browser", untrusted=True, describe=lambda a: f"{a.get('action')} browser tab {a.get('number') or ''}".strip())
+def browser_tabs(action, number=0):
+    def go(b):
+        _page(b)
+        pages = _tabs(b)
+        if action != "list":
+            if not 1 <= int(number or 0) <= len(pages):
+                raise ToolError(f"there is no tab {number}: there are {len(pages)}")
+            p = pages[int(number) - 1]
+            if action == "switch":
+                b.page = p
+                p.bring_to_front()
+                return f"Tab {number} is in front.\n" + _snapshot(b, text_chars=800, max_elements=40)
+            if len(pages) == 1:
+                raise ToolError("that is the last tab: closing it would close the browser")
+            p.close()
+            pages = _tabs(b)
+            if b.page not in pages:
+                b.page = pages[-1]
+        return ("Closed. " if action == "close" else "") + "Tabs: " + "; ".join(f"{i}. {p.title()[:60] or 'empty'} | {p.url[:100]}{' (in front)' if p == b.page else ''}" for i, p in enumerate(pages, 1))
+    return B().run(go)
+
+
+@tool("browser_select", "Choose an option in a dropdown list of the page (elements of kind 'select'), or switch a checkbox on or off.",
+      {"target": S("element number, or its label"), "option": S("the option's words; for a checkbox: on or off")}, risk=CONFIRM, group="browser",
+      describe=lambda a: f"choose '{a.get('option')}' in '{a.get('target')}' in the browser")
+def browser_select(target, option):
+    def go(b):
+        _guard_page(b)
+        page, t = _page(b), str(target).strip()
+        if t.isdigit():
+            loc, info = _target(b, t)
+        else:
+            loc = page.get_by_label(t).or_(page.get_by_role("combobox", name=t)).or_(page.get_by_role("checkbox", name=t))
+            if loc.count() == 0:
+                raise ToolError(f"there is no list or checkbox called '{t}'")
+            loc, info = loc.first, {"label": t}
+        kind = loc.evaluate("e => e.tagName === 'SELECT' ? 'select' : (e.type || e.getAttribute('role') || '')")
+        if kind in ("checkbox", "radio", "switch"):
+            want = str(option).strip().lower() in ("on", "true", "yes", "1", "checked")
+            loc.set_checked(want, timeout=5000)
+            if loc.is_checked() != want:
+                raise ToolError("it did not change")
+            return f"'{info.get('label')}' is {'on' if want else 'off'} now.{_notes(b)}"
+        if kind != "select":
+            raise ToolError("that is not a dropdown list. Click it, then click the option in the list that opens")
+        names = loc.evaluate("e => [...e.options].map(o => o.text.trim())")
+        o = str(option).strip().casefold()
+        fit = [n for n in names if n.casefold() == o] or [n for n in names if o in n.casefold()]
+        if len(set(fit)) != 1:
+            raise ToolError((f"'{option}' fits several options" if fit else f"there is no option '{option}'") + ": " + " | ".join((fit or names)[:30]))
+        loc.select_option(label=fit[0], timeout=5000)
+        got = loc.evaluate("e => e.options[e.selectedIndex] ? e.options[e.selectedIndex].text.trim() : ''")
+        if got != fit[0]:
+            raise ToolError(f"it is still '{got}'")
+        return f"Chose '{got}', checked: it is chosen now.{_notes(b)}"
+    return B().run(go)
+
+
+@tool("browser_downloads", "Finish and list the downloads of the automation browser: saves them in the Downloads folder and says which are really complete. Use it after a click that "
+      "starts a download; a started download is not a finished one.", {}, untrusted=True)
+def browser_downloads():
+    from core.backup import safe_name
+    folder = DOWNLOADS
+
+    def go(b):
+        for row in b.downloads:
+            if row[2] != "running":
+                continue
+            name = os.path.basename(row[0].replace("\\", "/"))
+            if not safe_name(name):
+                name = re.sub(r"[^\w. -]", "_", name).strip(" .") or "download"
+                name = name if safe_name(name) else "download_" + name
+            stem, ext = os.path.splitext(name)
+            path, n = os.path.join(folder, name), 2
+            while os.path.exists(path):
+                path, n = os.path.join(folder, f"{stem} ({n}){ext}"), n + 1
+            try:
+                os.makedirs(folder, exist_ok=True)
+                row[3].save_as(path)                             # waits until it is complete
+                row[1], row[2] = path, f"complete, {os.path.getsize(path):,} bytes"
+            except Exception as e:
+                row[2] = "failed: " + str(e)[:120]
+            row[3] = None
+        b.downloads[:] = b.downloads[-20:]
+        return "; ".join(f"{r[0]}: {r[2]}" + (f", saved as {r[1]}" if r[1] else "") for r in b.downloads) or "Nothing was downloaded in this browser window."
+    return B().run(go, timeout=600)
 
 
 @tool("browser_wait_for", "Wait until some text appears on the page (up to 30 seconds). Use it to confirm a result.",

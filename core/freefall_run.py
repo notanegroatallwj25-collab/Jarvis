@@ -39,18 +39,31 @@ def listen():
     answers.put("no")
 
 
+asked = [0]
+
+
 async def confirm(cmd, verdict):
     import asyncio
+    import time
     from freefall.safety.gate import describe_command
     while not answers.empty():                      # an old answer never counts for a new question
         answers.get()
-    raw.write("@@ASK " + json.dumps({"what": describe_command(cmd), "why": str(verdict.reason)}) + "\n")
+    asked[0] += 1
+    number = asked[0]                               # a late yes for the step before must not approve this one
+    raw.write("@@ASK " + json.dumps({"n": number, "what": describe_command(cmd), "why": str(verdict.reason)}) + "\n")
     try:
-        return await asyncio.to_thread(answers.get, True, 75) == "yes"
+        end = time.time() + WAIT
+        while True:
+            got = await asyncio.to_thread(answers.get, True, max(0.01, end - time.time()))
+            if got == f"yes {number}":
+                return True
+            if got in ("no", f"no {number}"):       # plain "no": he pressed stop, or Jarvis is gone
+                return False
     except queue.Empty:
         return False
 
 
+WAIT = 75
 AGAIN = "already clicked there"
 
 
@@ -193,6 +206,75 @@ def no_repeats():
     backends.make_backend, executor.Executor.execute = watching, once
 
 
+def _screen_in_front(displays):
+    """The screen with most of the window in front, or None (desktop, taskbar, no window)."""
+    import ctypes
+    from ctypes import wintypes
+    u = ctypes.WinDLL("user32")
+    u.GetForegroundWindow.restype, u.GetWindowRect.argtypes, u.GetClassNameW.argtypes = wintypes.HWND, [wintypes.HWND, ctypes.POINTER(wintypes.RECT)], [wintypes.HWND, wintypes.LPWSTR, ctypes.c_int]
+    h, r, name = u.GetForegroundWindow(), wintypes.RECT(), ctypes.create_unicode_buffer(64)
+    if not h or not u.GetWindowRect(h, ctypes.byref(r)):
+        return None
+    u.GetClassNameW(h, name, 64)
+    if name.value in ("Shell_TrayWnd", "Shell_SecondaryTrayWnd", "Progman", "WorkerW"):
+        return None
+    shows = lambda d: max(0, min(r.right, d.x + d.width_pt) - max(r.left, d.x)) * max(0, min(r.bottom, d.y + d.height_pt) - max(r.top, d.y))
+    best = max(displays, key=shows)
+    return best if shows(best) else None
+
+
+games = {a.split("=", 1)[1].lower() for a in sys.argv if a.startswith("--not-in=")}
+
+
+def follow_screens():
+    """Freefall picks one screen at the start and stays on it. Here it follows the window in front, notices when screens are plugged in, moved or
+    scaled, and does nothing with a position from a picture of a screen that is not like that any more."""
+    from freefall.act import executor
+    from freefall.capture import capturer, displays
+    once, execute = capturer.Capturer.capture_once, executor.Executor.execute
+    where = lambda d: (d.display_id, d.x, d.y, d.width_pt, d.height_pt)
+
+    def following(self):
+        all_ = displays.list_displays()
+        if all_:
+            here = _screen_in_front(all_) or next((d for d in all_ if d.display_id == self.display.display_id), all_[0])
+            if where(here) != where(self.display):
+                self.display = here
+        return once(self)
+
+    def in_game():
+        """A game with an anti-cheat is in front (the list is Jarvis's core/anticheat.py): Freefall does nothing there at all."""
+        import ctypes, re
+        from ctypes import wintypes
+        u, k = ctypes.WinDLL("user32"), ctypes.WinDLL("kernel32")
+        u.GetForegroundWindow.restype, u.GetWindowThreadProcessId.argtypes = wintypes.HWND, [wintypes.HWND, ctypes.POINTER(wintypes.DWORD)]
+        k.OpenProcess.restype, k.CloseHandle.argtypes = wintypes.HANDLE, [wintypes.HANDLE]
+        k.QueryFullProcessImageNameW.argtypes = [wintypes.HANDLE, wintypes.DWORD, wintypes.LPWSTR, ctypes.POINTER(wintypes.DWORD)]
+        pid, name, size = wintypes.DWORD(), ctypes.create_unicode_buffer(600), wintypes.DWORD(600)
+        u.GetWindowThreadProcessId(u.GetForegroundWindow(), ctypes.byref(pid))
+        h = k.OpenProcess(0x1000, False, pid.value)         # only the question "which program is this", as the task manager asks it
+        if not h:
+            return False
+        k.QueryFullProcessImageNameW(h, 0, name, ctypes.byref(size)); k.CloseHandle(h)
+        return os.path.basename(name.value).lower() in games
+
+    async def checked(self, cmd, frame):
+        if games and in_game():
+            for s in switches:
+                s.trigger("a game with an anti-cheat is in front")
+            return executor.ExecResult(cmd, error="a game with an anti-cheat is in front: nothing is clicked or pressed there")
+        d = getattr(frame, "display", None)
+        if d is not None and ("x" in cmd.args or cmd.verb == "drag"):
+            all_ = displays.list_displays()
+            if where(d) not in [where(o) for o in all_]:
+                return executor.ExecResult(cmd, error="the screens changed since this picture. Look at the new screenshot and give the position again")
+            here = _screen_in_front(all_)
+            if here is not None and here.display_id != d.display_id:
+                return executor.ExecResult(cmd, error="the window in front is on another screen now. Look at the new screenshot and give the position again")
+        return await execute(self, cmd, frame)
+    capturer.Capturer.capture_once, executor.Executor.execute = following, checked
+
+
 def only_window(pid):
     """For tests: a picture is taken only while the test window covers the whole screen. Anything else in sight = no picture, stop."""
     import ctypes
@@ -276,6 +358,8 @@ for a in sys.argv:
     if a.startswith("--page="):
         hidden_page(a.split("=", 1)[1])
 no_repeats()
+if not any(a.startswith("--page=") for a in sys.argv):
+    follow_screens()
 for a in sys.argv:
     if a.startswith("--only-pid="):
         only_window(int(a.split("=")[1]))

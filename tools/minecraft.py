@@ -40,6 +40,8 @@ def _version_tuple(v):
 def _bot_running():
     try:
         return requests.get(BOT_URL + "/ping", timeout=1).ok
+    except requests.ReadTimeout:                 # busy, not gone: a second bot must not be started
+        return True
     except requests.RequestException:
         return False
 

@@ -13,7 +13,7 @@ from core import config
 from core.config import ROOT
 
 DATA = os.path.join(ROOT, "data")
-INCLUDE = ["data/*.db", "data/*.json", "data/vault.dpapi", "data/organizer/history/**", "data/organizer/*.json",
+INCLUDE = ["data/*.db", "data/*.json", "data/vault.dpapi", "data/mcp_logins.dpapi", "data/organizer/history/**", "data/organizer/*.json",
            "data/jobs/**", "data/plans/**", "config.yaml", ".env"]
 EXCLUDE = ["data/football_cache.json", "data/organizer/file_index.db", "data/browser_profile/**", "data/backups/**",
            "data/*.new", "data/*.damaged-*", "data/*-journal", "data/*.db-*"]
@@ -85,8 +85,10 @@ def make(kind="auto", root=None, dest=None):
             z.writestr("manifest.json", json.dumps(manifest, indent=1))
         _verify(tmpzip)
         os.replace(tmpzip, path)
-    prune(dest)
-    _state_set(last_backup=time.time(), last_backup_path=path, last_backup_error="")
+    skipped = manifest.get("skipped", {})
+    if not skipped:                                        # an incomplete backup never pushes out a complete one
+        prune(dest)
+    _state_set(last_backup=time.time(), last_backup_path=path, last_backup_error="", last_backup_skipped=sorted(skipped))
     return {"path": path, "files": len(manifest["files"]), "bytes": os.path.getsize(path),
             "skipped": manifest.get("skipped", {})}
 
@@ -123,6 +125,10 @@ def prune(dest=None):
     backup zips are ever removed (the name pattern), never anything else in the folder."""
     keep = max(3, int(config.get("backup.keep", 14)))
     removed = []
+    for n in os.listdir(dest or folder()):                 # left over from a backup that was interrupted
+        p = os.path.join(dest or folder(), n)
+        if re.match(r"jarvis-\d{8}-\d{6}-[\w-]+\.zip\.part$", n) and time.time() - os.path.getmtime(p) > 86400:
+            os.remove(p)
     for kinds, n in ((("auto", "manual"), keep), (("before-restore",), 5)):
         for b in [b for b in backups(dest) if b["kind"] in kinds][n:]:
             os.remove(b["path"])
@@ -150,6 +156,14 @@ def contents(path):
     return sorted(man["files"])
 
 
+def safe_name(rel):
+    """A plain relative path that Windows takes literally (rules of NVIDIA NOCA's internal/vmtransfer/manifest.go; our own code)."""
+    parts = str(rel).replace("\\", "/").split("/")
+    return bool(rel) and len(str(rel)) <= 1024 and all(
+        p not in ("", ".", "..") and p == p.rstrip(" .") and not re.search(r'[\x00-\x1f:*?"<>|]', p)
+        and not re.fullmatch(r"(?i)(?:con|prn|aux|nul|conin\$|conout\$|com\d|lpt\d)", p.split(".")[0]) for p in parts)
+
+
 def restore(path, only=None, root=None, dest=None):
     """Puts the backup's files back. only: a list of relative paths or words ('memory', 'config', 'life'...).
     First checks every checksum, then makes a 'before-restore' backup of what is there now."""
@@ -161,8 +175,27 @@ def restore(path, only=None, root=None, dest=None):
         names = [n for n in names if any(w in n.lower() for w in words)]
         if not names:
             raise ValueError("that backup has nothing matching " + ", ".join(words))
+    inside = os.path.realpath(root) + os.sep
+    outside = [n for n in names if not safe_name(n) or not os.path.realpath(os.path.join(root, n)).startswith(inside)]
+    if outside:                                            # a changed zip file could name a place outside Jarvis
+        raise ValueError(f"that backup names a file outside Jarvis ({outside[0][:80]}): nothing was restored")
     safety = make("before-restore", root, dest)
     done = []
+    try:
+        _put_back(path, names, root, done)
+    except Exception as e:                                 # half old, half new is worse than either: back to how it was
+        back, undone = [], ""
+        try:
+            before = set(_verify(safety["path"])["files"])
+            _put_back(safety["path"], [n for n in names[:len(done) + 1] if n in before], root, back)
+        except Exception as e2:
+            undone = f" Going back did not work completely either ({e2})."
+        raise RuntimeError(f"the backup could not be put back ({e}). " + ("Everything is as it was before." if not undone else undone.strip())
+                           + f" What was there before is also in {os.path.basename(safety['path'])}.") from e
+    return {"restored": done, "safety": safety["path"]}
+
+
+def _put_back(path, names, root, done):
     with zipfile.ZipFile(path) as z, tempfile.TemporaryDirectory() as tmp:
         for rel in names:
             target = os.path.join(root, rel)
@@ -177,7 +210,6 @@ def restore(path, only=None, root=None, dest=None):
                 open(part, "wb").write(data)
                 os.replace(part, target)
             done.append(rel)
-    return {"restored": done, "safety": safety["path"]}
 
 
 # ---------------------------------------------------------------- state + schedule

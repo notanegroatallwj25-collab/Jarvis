@@ -116,10 +116,15 @@ def _write(p, code, change=None):
     else:
         p["version"] = 1
     os.makedirs(os.path.dirname(main), exist_ok=True)
+    if p["kind"] == "unity":                                # first: when this does not work, his program stays as it was
+        try:
+            delivered = unity_maker.deliver(code, folder)
+        except unity_maker.NoUnity as e:
+            raise CannotBuild(str(e))
+        if not delivered:
+            raise CannotBuild("Unity could not build this version; the one before it is still there")
     with open(main, "w", encoding="utf-8", newline="\n") as f:
         f.write(code)
-    if p["kind"] == "unity":
-        unity_maker.deliver(code, folder)
     if "three.min.js" in code and not os.path.isfile(os.path.join(folder, "three.min.js")):
         shutil.copy2(THREE, folder)
     if p["kind"] == "script":
@@ -128,8 +133,15 @@ def _write(p, code, change=None):
     p["changed"] = time.time()
     if change:
         p.setdefault("changes", []).append({"text": change, "at": f"{datetime.datetime.now():%Y-%m-%d %H:%M}"})
-    with open(os.path.join(folder, "project.json"), "w", encoding="utf-8") as f:
+    _save_card(p)
+
+
+def _save_card(p):
+    """Whole or not at all: a half written card made the project vanish from his list."""
+    path = os.path.join(p["folder"], "project.json")
+    with open(path + ".new", "w", encoding="utf-8") as f:
         json.dump({k: v for k, v in p.items() if k != "folder"}, f, ensure_ascii=False, indent=1)
+    os.replace(path + ".new", path)
 
 
 def undo(p):
@@ -143,8 +155,7 @@ def undo(p):
     os.remove(old)
     p["version"], p["changed"] = n, time.time()
     p["changes"] = p.get("changes", [])[:-1]
-    with open(os.path.join(p["folder"], "project.json"), "w", encoding="utf-8") as f:
-        json.dump({k: v for k, v in p.items() if k != "folder"}, f, ensure_ascii=False, indent=1)
+    _save_card(p)
     return True
 
 
